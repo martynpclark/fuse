@@ -163,7 +163,7 @@ select case(trim(info%config%cli_opts%runmode))
     endif
 
     ! run FUSE
-    CALL FUSE_EVALUATE(APAR, info, work, domain, OUTPUT_FLAG, METRIC_VAL, err, message)
+    CALL FUSE_EVALUATE(APAR, info, work, domain, OUTPUT_FLAG, METRIC_VAL, ierr=err, message=message)
     if(err/=0) error stop trim(message)
 
   ! ----- SCE calibration run -----------------------------------------------------------

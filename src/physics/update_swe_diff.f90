@@ -5,7 +5,6 @@ module update_swe_DIFF_MODULE
   
   USE model_defn
   USE model_defnames                                    ! integer model definitions
-  USE fuse_globaldata, only : NA_VALUE_SP               ! missing vale
 
   implicit none
 
@@ -69,7 +68,7 @@ contains
   integer(i4b)                       :: days_in_year       ! number of days in year (365 or 366)
   integer(i4b)                       :: phase_shift        ! shift in sine curve in days (80 or 81)
   real(wp)                           :: season01           ! seasonal cycle scaled to [0,1]
-  REAL(WP)                           :: MF                 ! melt factor (mm/deg.C-6hr) -- NOTE: check units
+  REAL(WP)                           :: MF                 ! melt factor (mm/day/deg.C)
   ! adjusted precipitation (after precipitation multiplier)
   real(wp), parameter                :: ms_mult=1.e-4_wp   ! smoothing in smax function (additive precip error)
   real(wp)                           :: precip_adj         ! adjusted precipitation (after multiplicative/additive error)
@@ -97,7 +96,7 @@ contains
   real(wp)                           :: potMelt            ! potential melt rate before capping (mm/day)
   real(wp)                           :: meltCap            ! maximum feasible melt rate from availability (mm/day)
   real(wp)                           :: snowmelt           ! final (capped) melt rate (mm/day)
-  real(wp)                           :: swe_eps=1.e-12_wp  ! small value for the derivative switch in u_swe clamp
+  logical(lgt)                       :: snowLimited        ! includes exact depletion
   real(wp)                           :: u_swe              ! pre-clamp SWE update
   integer(i4b), parameter :: cumdays0(12) = [ &            ! cumulative days before the start of each month
    0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 ]
@@ -109,7 +108,7 @@ contains
   real(wp)                :: dMF(NP), dPadj(NP), dPrecZ(NP), dTempZ(NP)  ! derivative vectors
   real(wp)                :: dfsnow(NP), dsnow(NP), drain(NP)            ! derivative vectors
   real(wp)                :: g_pos, dposTemp(NP), dpotMelt(NP), dsnowmelt(NP)   ! derivative vectors
-  real(wp)                :: g_u, dSWE(NP), dSWE_new(NP)   ! persist dSWE between timesteps for each band
+  real(wp)                :: dSWE(NP), dSWE_new(NP)   ! persist dSWE between timesteps for each band
   ! ---------------------------------------------------------------------------------------
   ! associate variables with elements of data structure
   associate(&
@@ -132,6 +131,8 @@ contains
   ! zero derivatives for fluxes constant over elevation bands
   if(comp_dparam)then
     dMF(:) = 0._wp; dPadj(:) = 0._wp
+    fuseStruct%snow%dPptDirect = 0._wp
+    fuseStruct%snow%dPptTotal  = 0._wp
   endif
 
   ! ----- compute the melt factor ---------------------------------------------------------
@@ -207,7 +208,7 @@ contains
    if(comp_dparam)then
     dPrecZ(:) = 0._wp; dTempZ(:) = 0._wp
     dfsnow(:) = 0._wp; dsnow(:) = 0._wp; drain(:) = 0._wp
-    dposTemp(:)=0._wp; dpotMelt(:)=0._wp; dsnowmelt(:)=0._wp 
+    dposTemp(:)=0._wp; dpotMelt(:)=0._wp; dsnowmelt(:)=0._wp
   endif
 
    ! copy the stored sensitivity of SWE from the previous timestep to propagate it forward
@@ -306,8 +307,14 @@ contains
      ! potential melt
      dpotMelt(:) = dMF(:)*posTemp + MF*dposTemp(:)
      
-     ! melt cap
-     dsnowmelt(:) = merge(dpotMelt(:), dSWE(:)/DT, potMelt <= meltcap)
+     ! Local partials at fixed SWE, then the total derivative along the trajectory.
+     MBANDS(ISNW)%var%dRain_dPar    = drain
+     MBANDS(ISNW)%var%dSnow_dPar    = dsnow
+     MBANDS(ISNW)%var%dPotMelt_dPar = dpotMelt
+     snowLimited = potMelt >= meltCap
+     MBANDS(ISNW)%var%dMelt_dSWE    = merge(1._wp/DT, 0._wp, snowLimited)
+     MBANDS(ISNW)%var%dMelt_dPar    = merge(0._wp, dpotMelt, snowLimited)
+     dsnowmelt(:) = MBANDS(ISNW)%var%dMelt_dPar + MBANDS(ISNW)%var%dMelt_dSWE*dSWE(:)
 
    endif  ! computing derivatives
 
@@ -317,8 +324,13 @@ contains
    MBANDS(ISNW)%var%SWE = max(u_swe, 0._wp)  ! hard clamp just removes numerical noise
 
    if(comp_dparam)then
-     g_u = merge(1._wp, 0._wp, u_swe > swe_eps) ! sensitivities zero in snow free periods
-     dSWE_new(:) = g_u * ( dSWE(:) + DT*(dsnow(:) - dsnowmelt(:)) )
+     ! All antecedent SWE has melted on the snow-limited branch.
+     ! Cancel its sensitivity analytically and retain any new snowfall.
+     if (snowLimited) then
+       dSWE_new(:) = DT*dsnow(:)
+     else
+       dSWE_new(:) = dSWE(:) + DT*(dsnow(:) - dsnowmelt(:))
+     endif
      MBANDS(ISNW)%var%dSWE_dparam(:) = dSWE_new(:)
    endif
 
@@ -327,18 +339,15 @@ contains
    M_FLUX%EFF_PPT = M_FLUX%EFF_PPT + MBANDS(ISNW)%info%AF * (rain + snowmelt)
 
    if(comp_dparam)then
-     fuseStruct%adj%df_dPar(1:NP)%EFF_PPT = fuseStruct%adj%df_dPar(1:NP)%EFF_PPT + & 
-                                            MBANDS(ISNW)%info%AF * (drain(:) + dsnowmelt(:))
+     fuseStruct%snow%dPptDirect = fuseStruct%snow%dPptDirect + &
+                                  MBANDS(ISNW)%info%AF * (drain + MBANDS(ISNW)%var%dMelt_dPar)
+     fuseStruct%snow%dPptTotal  = fuseStruct%snow%dPptTotal + MBANDS(ISNW)%info%AF * (drain + dsnowmelt)
    endif
 
   END DO  ! looping through elevation bands  
 
   end associate
   
-  ! TEMPORARY: save the derivative as a "fake" loss function
-  fuseStruct%adj%dL_dPar(:)    = NA_VALUE_SP 
-  fuseStruct%adj%dL_dPar(1:NP) = fuseStruct%adj%df_dPar(1:NP)%EFF_PPT
-
   END SUBROUTINE UPDATE_SWE_DIFF
 
 end module update_swe_DIFF_MODULE

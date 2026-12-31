@@ -7,7 +7,7 @@ module alloc_scratch_module
 
   implicit none
   private
-  public :: init_fuse_work
+  public :: init_fuse_work, initSnowDeriv
 
 CONTAINS
 
@@ -180,6 +180,7 @@ CONTAINS
     endif
 
     ! ---- elevation band structures ----
+    if (allocated(work%snow%dSweCell)) deallocate(work%snow%dSweCell)
     if (allocated(work%snow%sbands)) then
 
       do ib = 1, size(work%snow%sbands)
@@ -274,5 +275,47 @@ CONTAINS
 
   end function needs_realloc_work
 
+  ! Start a new trajectory. Keep one sensitivity vector per cell and band across chunks.
+  subroutine initSnowDeriv(info, work, wantSnowDeriv, ierr, message)
+    use fuse_globaldata, only: nParSnow => NPAR_SNOW, iPerr
+    use model_defn, only: smodl
+    use model_defnames, only: iopt_temp_index
+    implicit none
+    type(fuse_info), intent(in)     :: info
+    type(fuse_work), intent(inout)  :: work
+    logical(lgt), optional, intent(in) :: wantSnowDeriv
+    integer(i4b), intent(out)       :: ierr
+    character(*), intent(out)       :: message
+    character(9), parameter :: parName(nParSnow) = [character(9) :: &
+      'MBASE','MFMAX','MFMIN','PXTEMP','OPG','LAPSE','RFERR_MLT']
+    integer(i4b) :: iPar, nBands
+
+    ierr=0; message='initSnowDeriv/'
+    if (allocated(work%snow%dSweCell)) deallocate(work%snow%dSweCell)
+    if (.not.present(wantSnowDeriv)) return
+    if (.not.wantSnowDeriv) return
+    if (info%config%physics_mode /= 'differentiable') then
+      ierr=20; message=trim(message)//'snow sensitivities require differentiable physics'
+      return
+    endif
+
+    nBands = 0
+    if (smodl%iSnowM == iopt_temp_index) nBands = size(work%snow%sbands)
+    work%snow%parIndex = 0
+    do iPar=1,nParSnow
+      if (smodl%iSnowM /= iopt_temp_index .and. iPar /= iPerr) cycle
+      if (count(info%config%listParam%parname == parName(iPar)) /= 1) then
+        ierr=20; message=trim(message)//'missing or duplicate parameter '//parName(iPar)
+        return
+      endif
+      work%snow%parIndex(iPar) = findloc(info%config%listParam%parname, parName(iPar), dim=1)
+    enddo
+    allocate(work%snow%dSweCell(nParSnow,nBands,info%space%nx_local,info%space%ny_local), stat=ierr)
+    if (ierr/=0) then
+      message=trim(message)//'cannot allocate snow sensitivities'
+      return
+    endif
+    work%snow%dSweCell = 0._wp
+  end subroutine initSnowDeriv
 
 end module alloc_scratch_module

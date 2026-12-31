@@ -3,6 +3,7 @@ module work_types
  ! data types
 
  use nrtype
+ use fuse_globaldata, only: nParSnow => NPAR_SNOW
 
  use multiforce_types,  only: TDATA, FDATA
  use multibands_types,  only: BANDS, BANDS_INFO, BANDS_VAR
@@ -25,6 +26,10 @@ module work_types
 
  type, extends(bands_var) :: bands_var_diff
    real(wp), allocatable               :: dSWE_dParam(:)
+   real(wp)                            :: dRain_dPar(nParSnow), dSnow_dPar(nParSnow)
+   real(wp)                            :: dPotMelt_dPar(nParSnow)
+   real(wp)                            :: dMelt_dSWE       ! local partial w.r.t. starting SWE
+   real(wp)                            :: dMelt_dPar(nParSnow) ! at fixed starting SWE
  end type bands_var_diff
 
  ! extended bands structure
@@ -52,6 +57,10 @@ module work_types
  type fuse_snow
    real(wp)                            :: z_forcing      ! elevation of forcing data (m)
    type(ebands) , allocatable          :: sbands(:)      ! info/variables for elevation bands (snow model)
+   integer(i4b)                        :: parIndex(nParSnow)  ! snow slot -> model parameter
+   real(wp), allocatable               :: dSweCell(:,:,:,:)   ! snow slot, band, x, y
+   real(wp)                            :: dPptDirect(nParSnow) ! fixed starting SWE
+   real(wp)                            :: dPptTotal(nParSnow)  ! includes snow history
  end type fuse_snow
 
  ! parameter structure

@@ -66,7 +66,7 @@ SCE_PAR = SCE_PAR_MSP
 OUTPUT_FLAG = .FALSE.  ! do not produce runs.nc files during calibration
 
 CALL FUSE_evaluate(SCE_PAR, ctx%info, ctx%work, ctx%domain, OUTPUT_FLAG, METRIC_VAL, &
-                   ierr, message)
+                   ierr=ierr, message=message)
 if (ierr/=0) error stop trim(message)
 if (.not.ieee_is_finite(METRIC_VAL)) error stop 'Undefined calibration objective; cannot continue SCE'
 if (abs(METRIC_VAL) > real(huge(0._MSP),wp)) error stop 'Calibration objective exceeds SCE precision range'

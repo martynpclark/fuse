@@ -58,6 +58,7 @@ fuse_add_unit_test(sce_context_unit)
 fuse_add_unit_test(storage_floor_unit)
 fuse_add_unit_test(smooth_power_unit)
 fuse_add_unit_test(smooth_fraction_unit)
+fuse_add_unit_test(snow_sensitivity_unit)
 fuse_add_unit_test(constitutive_boundary_unit
   RUNNER "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ConstitutiveBoundaryTest.cmake")
 

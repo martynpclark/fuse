@@ -8,7 +8,7 @@ module physics_diff_module
   implicit none
 
   private
-  public :: physics_diff
+  public :: physics_diff, updateSnow
 
 contains
 
@@ -23,7 +23,6 @@ contains
   use soil_integration_module, only: soil_result, soil_failed, soil_recovered, &
                                      commit_soil_result, publish_soil_diagnostics
   use str_2_xtry_module, only: STR_2_XTRY
-  use update_swe_diff_module,  only: update_swe_diff
 
   ! model options
   use model_defn,   only: SMODL, NSTATE
@@ -41,6 +40,7 @@ contains
 
   ! locals
   type(soil_result) :: result
+  character(256)    :: cmessage
 
   ierr = 0
   message = "physics_diff/"
@@ -48,34 +48,15 @@ contains
   ! -------------------------
   ! snow module
   ! -------------------------
-  select case(SMODL%iSNOWM)
-
-    case (iopt_temp_index)
-      call UPDATE_SWE_DIFF(work, dt_full)
-
-    case (iopt_no_snowmod)
-      ! QRAINERROR uses legacy globals, not the active differentiable work.
-      ! The current differentiable allowlist supports multiplicative error only.
-      select case(SMODL%iRFERR)
-        case (iopt_multiplc_e)
-          work%step%flux%eff_ppt = work%step%force%ppt * work%par%param_adjust%RFERR_MLT
-        case default
-          message=trim(message)//'unsupported rainfall error model in differentiable no-snow physics'
-          ierr=10; return
-      end select
-
-    case default
-      message=trim(message)//'unknown SMODL%iSNOWM option'
-      ierr=10; return
-
-  end select 
+  call updateSnow(work, dt_full, iSpat1, iSpat2, ierr, cmessage)
+  if (ierr/=0) then; message=trim(message)//trim(cmessage); return; endif
 
   ! -------------------------
   ! interception
   ! -------------------------
   
   if (SMODL%iINTRC /= iopt_no_intrcep) then
-    message = 'interception not yet implemented for differentiable mode'
+    message = trim(message)//'interception not yet implemented for differentiable mode'
     ierr = 1; return
   endif
 
@@ -113,5 +94,63 @@ contains
   call STR_2_XTRY(result%state1,work%num%x1)
 
   end subroutine physics_diff
+
+  ! Advance one cell. The driver loads and saves the corresponding SWE values.
+  subroutine updateSnow(work, dtFull, iSpat1, iSpat2, ierr, message)
+  use update_swe_diff_module, only: update_swe_diff
+  use model_defn, only: SMODL
+  use model_defnames
+  use fuse_globaldata, only: iPerr
+  implicit none
+  type(fuse_work), intent(inout) :: work
+  real(wp), intent(in)           :: dtFull
+  integer(i4b), intent(in)       :: iSpat1, iSpat2
+  integer(i4b), intent(out)      :: ierr
+  character(*), intent(out)      :: message
+  integer(i4b)                   :: iBand
+  logical(lgt)                   :: wantSnowDeriv
+
+  ierr=0; message='updateSnow/'
+  wantSnowDeriv = allocated(work%snow%dSweCell)
+  if (wantSnowDeriv) work%adj%df_dPar(:)%eff_ppt = 0._wp
+  select case(SMODL%iSNOWM)
+
+    case (iopt_temp_index)
+      if (wantSnowDeriv) then
+        do iBand=1,size(work%snow%sbands)
+          work%snow%sbands(iBand)%var%dSWE_dParam(:) = work%snow%dSweCell(:,iBand,iSpat1,iSpat2)
+        enddo
+      endif
+      call update_swe_diff(work, dtFull, wantSnowDeriv)
+      if (wantSnowDeriv) then
+        do iBand=1,size(work%snow%sbands)
+          work%snow%dSweCell(:,iBand,iSpat1,iSpat2) = work%snow%sbands(iBand)%var%dSWE_dParam
+        enddo
+        work%adj%df_dPar(work%snow%parIndex)%eff_ppt = work%snow%dPptTotal
+      endif
+
+    case (iopt_no_snowmod)
+      ! QRAINERROR uses legacy globals, not the active differentiable work.
+      ! The current differentiable allowlist supports multiplicative error only.
+      select case(SMODL%iRFERR)
+        case (iopt_multiplc_e)
+          work%step%flux%eff_ppt = work%step%force%ppt * work%par%param_adjust%RFERR_MLT
+          if (wantSnowDeriv) then
+            work%snow%dPptDirect = 0._wp
+            work%snow%dPptDirect(iPerr) = work%step%force%ppt
+            work%snow%dPptTotal = work%snow%dPptDirect
+            work%adj%df_dPar(work%snow%parIndex(iPerr))%eff_ppt = work%step%force%ppt
+          endif
+        case default
+          message=trim(message)//'unsupported rainfall error model in differentiable no-snow physics'
+          ierr=10; return
+      end select
+
+    case default
+      message=trim(message)//'unknown SMODL%iSNOWM option'
+      ierr=10; return
+
+  end select
+  end subroutine updateSnow
 
 end module physics_diff_module

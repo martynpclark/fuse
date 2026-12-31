@@ -21,7 +21,7 @@ MODULE fuse_evaluate_module
   CONTAINS
   
     SUBROUTINE fuse_evaluate(XPAR, info, work, domain, OUTPUT_FLAG, METRIC_VAL, &
-                             ierr, message)
+                             wantSnowDeriv, ierr, message)
 
     ! ---------------------------------------------------------------------------------------
     ! Creator:
@@ -43,6 +43,7 @@ MODULE fuse_evaluate_module
     ! ---------------------------------------------------------------------------------------
 
     use nrtype
+    use alloc_scratch_module, only: initSnowDeriv
     use netcdf, only: nf90_open, nf90_close, nf90_strerror, NF90_WRITE, NF90_NOERR
     use fuse_globaldata,only: NPAR_SNOW, isPrint, nFUSE_eval
     use multiforce,only: nspat1, nspat2, numtim_sub
@@ -56,6 +57,8 @@ MODULE fuse_evaluate_module
     type(fuse_work)       , intent(inout)  :: work           ! work structures that depend on npar/nState
     type(domain_data)     , intent(inout)  :: domain         ! the fuse domain structure that stores data arrays
     LOGICAL(LGT)          , intent(in)     :: OUTPUT_FLAG    ! .TRUE. if desire time series output
+
+    logical(lgt), optional, intent(in) :: wantSnowDeriv   ! propagate snow sensitivities
 
     ! output
     REAL(WP)              , INTENT(OUT)    :: METRIC_VAL     ! metric 
@@ -74,9 +77,14 @@ MODULE fuse_evaluate_module
 
     ! ---------------------------------------------------------------------------------------
 
+    message = 'fuse_evaluate/'
+
+    call initSnowDeriv(info, work, wantSnowDeriv, ierr, cmessage)
+    if (ierr /= 0) then; message=trim(message)//trim(cmessage); return; endif
+
     ! populate parameter structures and initialize states
-    call initialize_run(info, XPAR, work, domain, ierr, message)
-    if (ierr /= 0) return ! initialize_run already returns the diagnostic in message
+    call initialize_run(info, XPAR, work, domain, ierr, cmessage)
+    if (ierr /= 0) then; message=trim(message)//trim(cmessage); return; endif
     
     ! initialize timing
     CALL CPU_TIME(T1)
@@ -88,22 +96,22 @@ MODULE fuse_evaluate_module
     if (write_output) then
       ierr = nf90_open(trim(info%files%fname_netcdf_runs), NF90_WRITE, ncid_out)
       if (ierr /= NF90_NOERR) then
-        message = 'fuse_evaluate/nf90_open: '//trim(nf90_strerror(ierr))
+        message = trim(message)//'nf90_open: '//trim(nf90_strerror(ierr))
         return
       end if
     endif
 
     ! Run FUSE for the entire time series, then release the same handle
     ! even when the time loop returns an error.
-    call run_time_loop(info, work, domain, write_output, ncid_out, ierr, message)
+    call run_time_loop(info, work, domain, write_output, ncid_out, ierr, cmessage)
     if (write_output) then
       close_err = nf90_close(ncid_out)
       if (close_err /= NF90_NOERR) then
-        message = trim(message)//' nf90_close: '//trim(nf90_strerror(close_err))
+        cmessage = trim(cmessage)//' nf90_close: '//trim(nf90_strerror(close_err))
         if (ierr == 0) ierr = close_err
       end if
     endif
-    if (ierr /= 0) return
+    if (ierr /= 0) then; message=trim(message)//trim(cmessage); return; endif
 
     ! get timing information
     CALL CPU_TIME(T2)
