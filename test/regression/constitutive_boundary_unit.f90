@@ -167,6 +167,8 @@ program constitutive_boundary_unit
   print *, 'Differentiable evaluations=',diff_cases,' area defects=',diff_area_defects, &
     ' capacity defects=',diff_capacity_defects,' derivative defects=',derivative_defects
 
+  call checkSoilParDeriv()
+
   if(strict) then
     if(violations/=0) then
       print *, 'FAIL: physical admissibility violations=',violations
@@ -693,4 +695,65 @@ contains
       if(strict) call report_violation('inward derivative inconsistent with analytical Jacobian')
     endif
   end subroutine
+
+  subroutine checkSoilParDeriv()
+    use multiparam_types, only: par_id
+    use par_insert_module, only: put_parset
+    use par_derive_module, only: par_derive, soilParDeriv, nParSoil
+    implicit none
+
+    integer, parameter :: np=10
+    type(par_id) :: listParam(np)
+    integer(i4b) :: parIndex(nParSoil), ierr, iPar, side
+    character(256) :: message
+    real(wp), parameter :: h=1._wp/1024._wp
+    real(wp) :: x(np), trial(np), dMaxTens1_dPar(np), dQbsat_dPar(np), tension(2), baseflow(2)
+
+    ! Shuffle the soil parameters and include forcing and routing columns.
+    context='direct QBSAT and upper tension capacity'
+    SMODL%iQBSAT=iopt_direct_qbs
+    listParam%parname=[character(9) :: 'RFERR_MLT','QB_POWR','MAXWATR_2','FRACTEN','BASERTE', &
+                                      'TIMEDELAY','PERCEXP','MAXWATR_1','AXV_BEXP','PERCRTE']
+    x=[1._wp,2._wp,400._wp,.375_wp,3._wp,1._wp,1.5_wp,160._wp,.25_wp,.125_wp]
+    work%par%param_adjust=MPARAM
+    call put_parset(x,listParam,work%par,ierr,message)
+    call require(ierr==0,message)
+    call par_derive(work%par)
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr==0,message)
+    call require(all(parIndex==[8,3,4,9,10,7,5,2]),'soil parameter order')
+
+    ! Recompute the forward coefficients for both perturbations of every column.
+    do iPar=1,np
+      do side=1,2
+        trial=x
+        trial(iPar)=x(iPar)+(2*side-3)*h
+        call put_parset(trial,listParam,work%par,ierr,message)
+        call require(ierr==0,message)
+        call par_derive(work%par)
+        tension(side)=work%par%param_derive%MAXTENS_1
+        baseflow(side)=work%par%param_derive%QBSAT
+      enddo
+      call near(dMaxTens1_dPar(iPar),(tension(2)-tension(1))/(2*h),'MAXTENS_1 / '//listParam(iPar)%parname)
+      call near(dQbsat_dPar(iPar),(baseflow(2)-baseflow(1))/(2*h),'QBSAT / '//listParam(iPar)%parname)
+    enddo
+
+    work%par%param_adjust%BASERTE=0._wp
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr==0,message)
+    call near(dQbsat_dPar(5),1._wp,'zero BASERTE')
+    listParam(1)%parname='BASERTE'
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr/=0,'duplicate BASERTE')
+    listParam(1)%parname='RFERR_MLT'
+    listParam(5)%parname='MBASE'
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr/=0,'missing BASERTE')
+    listParam(5)%parname='BASERTE'
+    SMODL%iQBSAT=iopt_topmodel_q
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr/=0,'TOPMODEL requires its own QBSAT derivatives')
+    print *, 'PASS: soil parameter map and derived coefficient partials'
+  end subroutine checkSoilParDeriv
+
 end program constitutive_boundary_unit

@@ -32,5 +32,5 @@ eval_last  <- "1999-01-31"
 # This first benchmark uses original physics, fixed one-day implicit Euler.
 # Run the supported common two-store architecture with --three-way.
 # Keep its results separate from the paired anchor experiment.
-three_way_experiment <- "threeway_2x1000_wb3b2b_diag"
+three_way_experiment <- "threeway_2x1000_wb3b3a"
 three_way_keep_trajectories <- 5L # at least the entire pilot, per basin
