@@ -83,20 +83,14 @@ contains
       ! The two minus signs from the area and normalized deficit cancel.
       ds_dw = d_unsat_du/wmax
 
-      ! since WATR_1 is the sum of individual state variables (e.g., WATR_1=TENS_1+FREE_1) simply copy derivative
+      ! Each upper-layer store contributes one-for-one to WATR_1.
       do iState=1,nState
-       select case(cState(iState)%iSNAME)
-         case (iopt_TENS1A); dfx_dS(iState)%SATAREA = ds_dw ! exists if two tension tanks
-         case (iopt_TENS1B); dfx_dS(iState)%SATAREA = ds_dw ! exists if two tension tanks
-         case (iopt_TENS_1); dfx_dS(iState)%SATAREA = ds_dw ! exists if one tension tank
-         case (iopt_FREE_1); dfx_dS(iState)%SATAREA = ds_dw ! exists if separate free storage
-         case (iopt_WATR_1); dfx_dS(iState)%SATAREA = ds_dw ! exists if one state in the upper layer
-       end select  ! no default needed
-      end do ! looping through states
-
-    endif  ! if want derivatives
-
-    !end associate
+        select case(cState(iState)%iSNAME)
+          case(iopt_WATR_1,iopt_TENS_1,iopt_TENS1A,iopt_TENS1B,iopt_FREE_1)
+            dfx_dS(iState)%SATAREA = ds_dw
+        end select
+      enddo
+    endif
 
    ! ------------------------------------------------------------------------------------------------
    ! ----- PRMS variant (fraction of upper tension storage) ----------------------------------------- 

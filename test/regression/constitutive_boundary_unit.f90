@@ -167,6 +167,7 @@ program constitutive_boundary_unit
   print *, 'Differentiable evaluations=',diff_cases,' area defects=',diff_area_defects, &
     ' capacity defects=',diff_capacity_defects,' derivative defects=',derivative_defects
 
+  call checkVicRunoff()
   call checkUpperOverflow()
   call checkSoilParDeriv()
 
@@ -441,6 +442,10 @@ contains
       z=1._wp-x(1)/MPARAM%MAXWATR_1
       call reference_power(z,MPARAM%AXV_BEXP,ref,dx)
       call near(a,1._wp-ref,'ARNO area')
+      call near(work%adj%df_dS(1)%QSURF,p*dx/MPARAM%MAXWATR_1,'VIC runoff slope')
+      call near(work%adj%df_dS(2)%QSURF,0._wp,'VIC lower layer')
+      call near(q%OFLOW_1,0._wp,'VIC overflow')
+      call require(all(work%adj%df_dS%OFLOW_1==0._wp),'VIC overflow slopes')
       call near(work%adj%df_dS(1)%SATAREA,dx/MPARAM%MAXWATR_1,'ARNO state derivative')
       call reference_fraction(x(1)/DPARAM%MAXTENS_1,ref,dx)
       call near(q%EVAP_1,pet*ref,'upper evaporation value')
@@ -812,5 +817,35 @@ contains
     call require(all(work%adj%df_dS%OFLOW_1==0._wp),'VIC overflow reset')
     print *, 'PASS: upper overflow and state derivatives'
   end subroutine checkUpperOverflow
+
+
+  subroutine checkVicRunoff()
+    real(wp), parameter :: h=1.e-3_wp
+    real(wp) :: upper, lower, slope
+    integer :: j
+    context='VIC surface runoff state derivatives'
+    associate(pa=>work%par%param_adjust,q=>work%step%flux,s=>work%step%state1)
+      s%WATR_1=.4_wp*pa%MAXWATR_1
+      q%EFF_PPT=7._wp
+      do j=1,size(arno_exponents)
+        pa%AXV_BEXP=arno_exponents(j)
+        work%adj%df_dS%SATAREA=-1._wp
+        work%adj%df_dS%QSURF=-1._wp
+        call qsatexcess_diff(work,.true.)
+        slope=work%adj%df_dS(1)%QSURF
+        call near(work%adj%df_dS(2)%SATAREA,0._wp,'inactive area derivative')
+        call near(work%adj%df_dS(2)%QSURF,0._wp,'inactive runoff derivative')
+        s%WATR_1=.4_wp*pa%MAXWATR_1+h
+        call qsatexcess_diff(work)
+        upper=q%QSURF
+        s%WATR_1=.4_wp*pa%MAXWATR_1-h
+        call qsatexcess_diff(work)
+        lower=q%QSURF
+        s%WATR_1=.4_wp*pa%MAXWATR_1
+        call near(slope,(upper-lower)/(2._wp*h),'VIC runoff centered difference')
+      enddo
+    end associate
+    print *, 'PASS: VIC surface runoff state derivatives'
+  end subroutine checkVicRunoff
 
 end program constitutive_boundary_unit
