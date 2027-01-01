@@ -169,6 +169,7 @@ program constitutive_boundary_unit
 
   call checkVicRunoff()
   call checkUpperOverflow()
+  call checkPrmsRunoff()
   call checkSoilParDeriv()
 
   if(strict) then
@@ -848,4 +849,69 @@ contains
     print *, 'PASS: VIC surface runoff state derivatives'
   end subroutine checkVicRunoff
 
+
+  ! Isolate runoff and overflow. Reverse the state order to check both Jacobian axes.
+  subroutine checkPrmsRunoff()
+    use q_misscell_diff_module, only: q_misscell_diff
+    use mstate_rhs_diff_module, only: mstate_rhs_diff
+    real(wp), parameter :: frac(2)=[.4_wp,.975_wp], area(2)=[.3_wp,1._wp], h=1.e-5_wp
+    real(wp) :: x(8), capacity, phi, slope, g(2), jac(2,2), rates(2,2), partial(2), fd(2)
+    integer :: iu, il, j, k, side
+
+    context='PRMS state derivatives'
+    SMODL%iQSURF=iopt_prms_varnt
+    work%par%param_adjust%MAXWATR_1=200._wp
+    work%step%flux=zero_flux
+    work%adj%df_dS=zero_flux
+    associate(s=>work%step%state1,q=>work%step%flux,dq=>work%adj%df_dS)
+      do iu=1,2
+        il=3-iu
+        CSTATE(iu)%iSNAME=iopt_WATR_1
+        CSTATE(il)%iSNAME=iopt_WATR_2
+        do j=1,size(frac)
+          capacity=frac(j)*work%par%param_adjust%MAXWATR_1
+          work%par%param_adjust%FRACTEN=frac(j)
+          work%par%param_adjust%SAREAMAX=area(j)
+          work%par%param_derive%MAXTENS_1=capacity
+          x=[0._wp,capacity-h,capacity,capacity+h,190._wp,195._wp,200._wp,capacity]
+          do k=1,size(x)
+            s%WATR_1=x(k)
+            s%TENS_1=min(x(k),capacity)
+            q%EFF_PPT=merge(10._wp,0._wp,k<size(x))
+            call qsatexcess_diff(work,.true.)
+            call q_misscell_diff(work,.true.)
+            call mstate_rhs_diff(work,g,jac)
+            call reference_fraction(x(k)/capacity,phi,slope)
+            call near(q%SATAREA,area(j)*phi,'PRMS saturated fraction')
+            call near(dq(iu)%SATAREA,area(j)*slope/capacity,'PRMS area slope')
+            call near(dq(iu)%QSURF,q%EFF_PPT*area(j)*slope/capacity,'PRMS runoff slope')
+            call near(dq(il)%QSURF,0._wp,'PRMS lower runoff slope')
+            call near(dq(il)%OFLOW_1,0._wp,'PRMS lower overflow slope')
+            call near(g(iu),q%EFF_PPT-q%QSURF-q%OFLOW_1,'PRMS infiltration')
+            call near(jac(iu,il),0._wp,'PRMS lower infiltration slope')
+            call require(all(jac(il,:)==0._wp),'isolated lower tendency')
+            if(x(k)==200._wp)then
+              call near(g(iu),0._wp,'PRMS full storage')
+              call near(jac(iu,iu),0._wp,'PRMS full storage slope')
+            endif
+            if(x(k)==0._wp.or.x(k)==200._wp) cycle
+            partial=[dq(iu)%QSURF,dq(iu)%OFLOW_1]
+            do side=1,2
+              s%WATR_1=x(k)+(2*side-3)*h
+              s%TENS_1=min(s%WATR_1,capacity)
+              call qsatexcess_diff(work)
+              call q_misscell_diff(work)
+              rates(:,side)=[q%QSURF,q%OFLOW_1]
+            enddo
+            fd=(rates(:,2)-rates(:,1))/(2*h)
+            call require(maxval(abs(partial-fd))<derivative_tol,'PRMS runoff and overflow FD')
+            call require(abs(jac(iu,iu)+sum(fd))<derivative_tol,'PRMS infiltration FD')
+          enddo
+        enddo
+      enddo
+    end associate
+    call ASSIGN_STT()
+    SMODL%iQSURF=iopt_arno_x_vic
+    print *, 'PASS: PRMS runoff, overflow and reversed state order'
+  end subroutine checkPrmsRunoff
 end program constitutive_boundary_unit

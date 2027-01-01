@@ -31,6 +31,7 @@ contains
   real(wp)       , intent(out)              :: g_x(:)      ! dx/dt=g(x)
   real(wp)       , intent(out)  , optional  :: J_g(:,:)    ! flux Jacobian matrix
   ! internal
+  integer(i4b)                             :: iState
   logical(lgt)                              :: comp_dflux  ! flag to compute flux derivatives
   ! -------------------------------------------------------------------------------------------------
   ! associate variables with elements of data structure
@@ -66,12 +67,6 @@ contains
     STOP
   END SELECT  ! (upper layer architecture)
 
-  ! compute Jacobian
-  if(comp_dflux)then
-    if(SMODL%iARCH1 /= iopt_onestate_1) stop "mstate_rhs: only iopt_onestate_1 currently implemented"
-    J_g(1,:) = -df_dS%QSURF - df_dS%EVAP_1 - df_dS%QPERC_12 - df_dS%OFLOW_1
-  endif
-
   ! ---------------------------------------------------------------------------------------
   ! (2) LOWER LAYER
   ! ---------------------------------------------------------------------------------------
@@ -93,11 +88,21 @@ contains
     STOP
   END SELECT
 
-  ! compute Jacobian
-  ! NOTE: assume M_FLUX%EVAP_2=0 and M_FLUX%OFLOW_2=0
+  ! Assemble the two-store Jacobian in the same state order as STR_2_XTRY.
+  ! Assume no interflow, lower-layer evaporation or lower-layer overflow.
   if(comp_dflux)then
+    if(SMODL%iARCH1 /= iopt_onestate_1) stop "mstate_rhs: only iopt_onestate_1 currently implemented"
     if(SMODL%iARCH2 == iopt_tens2pll_2) stop "mstate_rhs: iopt_tens2pll_2 not currently implemented"
-    J_g(2,:) = df_dS%QPERC_12 - df_dS%QBASE_2
+    do iState=1,nState
+      select case(cState(iState)%iSNAME)
+        case(iopt_WATR_1)
+          J_g(iState,:) = -df_dS%QSURF - df_dS%EVAP_1 - df_dS%QPERC_12 - df_dS%OFLOW_1
+        case(iopt_WATR_2)
+          J_g(iState,:) = df_dS%QPERC_12 - df_dS%QBASE_2
+        case default
+          stop "mstate_rhs: unsupported state in two-store Jacobian"
+      end select
+    enddo
   endif
 
   ! ---------------------------------------------------------------------------------------

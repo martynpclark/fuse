@@ -23,13 +23,15 @@ contains
   USE model_defn                                        ! model definition structure
   USE model_defnames
   USE nr, ONLY : gammp                                  ! interface for the incomplete gamma function
-  use smoothers, only: smooth_power, power_eps
+  use smoothers, only: smooth_power, power_eps, smooth_fraction, evap_eps
   IMPLICIT NONE
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
   ! internal variables -- vic
   real(wp) :: u, unsaturated, d_unsat_du, ds_dw
+  ! internal variables -- prms
+  real(wp) :: phi, dphi_dz
   ! internal variables -- topmodel
   REAL(WP)                               :: TI_SAT      ! topographic index where saturated
   REAL(WP)                               :: TI_LOG      ! critical value of topo index in log space
@@ -69,7 +71,6 @@ contains
    CASE(iopt_arno_x_vic)
   
     ! define variables
-    !associate(w=>TSTATE%WATR_1, wmax=>MPARAM%MAXWATR_1, b=>MPARAM%AXV_BEXP)
     w    = TSTATE%WATR_1
     wmax = MPARAM%MAXWATR_1
     b    = MPARAM%AXV_BEXP
@@ -97,11 +98,26 @@ contains
    ! ------------------------------------------------------------------------------------------------
    CASE(iopt_prms_varnt)
     
-    ! ----- compute flux ----------------------------------------------------------------------------
-    M_FLUX%SATAREA = MIN(TSTATE%TENS_1/DPARAM%MAXTENS_1, 1._wp) * MPARAM%SAREAMAX
-  
-    ! ----- compute derivatives ---------------------------------------------------------------------
-    if(comp_dflux) stop "qsatexcess: derivatives for iopt_prms_varnt not implemented yet"
+    select case(SMODL%iARCH1)
+    case(iopt_onestate_1)
+      ! Smooth the diagnostic tension fraction once, before the cap on TENS_1.
+      call smooth_fraction(TSTATE%WATR_1/DPARAM%MAXTENS_1, evap_eps, phi, dphi_dz)
+      M_FLUX%SATAREA = MPARAM%SAREAMAX * phi
+
+      if(comp_dflux)then
+        do iState=1,nState
+          if(cState(iState)%iSNAME==iopt_WATR_1)then
+            dfx_dS(iState)%SATAREA = MPARAM%SAREAMAX * dphi_dz / DPARAM%MAXTENS_1
+          endif
+        enddo
+      endif
+    case(iopt_tension1_1,iopt_tension2_1)
+      ! TENS_1 is a prognostic storage or the sum of the two tension stores.
+      M_FLUX%SATAREA = MIN(TSTATE%TENS_1/DPARAM%MAXTENS_1, 1._wp) * MPARAM%SAREAMAX
+      if(comp_dflux) stop "qsatexcess: PRMS derivatives require onestate_1"
+    case default
+      stop "qsatexcess: unknown upper-layer architecture"
+    end select
 
    ! ------------------------------------------------------------------------------------------------
    ! ----- TOPMODEL parameterization (only valid for TOPMODEL qb) ----------------------------------- 

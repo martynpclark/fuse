@@ -35,6 +35,7 @@ contains
   ! internal
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   REAL(WP), PARAMETER                    :: PSMOOTH=0.05_WP ! smoothing parameter
+  integer(i4b)                           :: iState
   real(wp)                               :: delta, dW_dS
   REAL(WP)                               :: W_FUNC      ! result from smoother
   ! -------------------------------------------------------------------------------------------------
@@ -84,10 +85,14 @@ contains
       M_FLUX%OFLOW_1 = W_FUNC * (M_FLUX%EFF_PPT - M_FLUX%QSURF)
       if(comp_dflux)then
         dW_dS = smoothstep5_dwds(TSTATE%WATR_1,MPARAM%MAXWATR_1,delta)
-        ! For onestate_1 the first state is WATR_1. QSURF can depend on either layer.
+        ! QSURF can depend on either layer. Only WATR_1 controls the overflow fraction.
         associate(df_dS => fuseStruct%adj%df_dS)
           df_dS(:)%OFLOW_1 = -W_FUNC * df_dS(:)%QSURF
-          df_dS(1)%OFLOW_1 = df_dS(1)%OFLOW_1 + dW_dS * (M_FLUX%EFF_PPT - M_FLUX%QSURF)
+          do iState=1,nState
+            if(cState(iState)%iSNAME==iopt_WATR_1)then
+              df_dS(iState)%OFLOW_1 = df_dS(iState)%OFLOW_1 + dW_dS * (M_FLUX%EFF_PPT - M_FLUX%QSURF)
+            endif
+          enddo
         end associate
       endif
     endif
