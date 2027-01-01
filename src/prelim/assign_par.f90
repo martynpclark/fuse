@@ -5,7 +5,7 @@ module ASSIGN_PAR_module
 
 contains
 
-  SUBROUTINE ASSIGN_PAR()
+  subroutine assign_par(physicsMode)
   ! ---------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -28,6 +28,7 @@ contains
   USE multiparam, ONLY : lparam, numpar                 ! model parameter structures
   USE getpar_str_module                                 ! access to SUBROUTINE get_par_str
   IMPLICIT NONE
+  character(*), intent(in) :: physicsMode
   INTEGER(I4B)                           :: MPAR        ! counter for number of parameters
   TYPE(PARATT)                           :: PARAM_LEV1  ! parameter metadata (level 1)
   TYPE(PARATT)                           :: PARAM_LEV2  ! parameter metadata (level 2)
@@ -127,7 +128,9 @@ contains
     ! TOPMODEL runoff still needs the index distribution with direct baseflow.
     IF (SMODL%iQBSAT /= iopt_direct_qbs .OR. SMODL%iQSURF == iopt_tmdl_param) THEN
       MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'LOGLAMB  '  ! mean value of the log-transformed topographic index (m)
-      MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'TISHAPE  '  ! shape parameter for the topo index Gamma distribution (-)
+      if (physicsMode=='original') then
+        MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'TISHAPE  '  ! Gamma shape
+      endif
     ENDIF
     IF (SMODL%iARCH2.EQ.iopt_unlimpow_2) THEN ! (power-law transmissivity profile)
      MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'QB_POWR  '  ! baseflow exponent (-)

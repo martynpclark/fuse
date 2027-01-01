@@ -92,7 +92,7 @@ contains
   ! NOTE: these definitions are global, so OK to be stored in a shared module
   CALL ASSIGN_STT()        ! state definitions are stored in module model_defn
   CALL ASSIGN_FLX()        ! flux definitions are stored in module model_defn
-  CALL ASSIGN_PAR()        ! parameter definitions are stored in module multiparam
+  call assign_par(info%config%physics_mode)
 
   ! save information in global data structures
   info%config%nState    = NSTATE   ! NSTATE is in module model_defn

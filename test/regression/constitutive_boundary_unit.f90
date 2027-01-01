@@ -4,6 +4,7 @@
 program constitutive_boundary_unit
   use smoothers, only: power_eps, smooth_power, evap_eps, smooth_fraction
   use nrtype
+  use par_derive_module, only: par_derive
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use model_defn, only: SMODL, CSTATE, NSTATE
   use model_defnames
@@ -48,6 +49,8 @@ program constitutive_boundary_unit
   logical :: strict
   character(len=64) :: arg
   character(len=256) :: context
+  integer :: ierrDerive
+  character(256) :: deriveMessage
   integer :: i,j,k,l,m,n,original_cases=0,diff_cases=0
   integer :: combinations=0,capacity_leaks=0,diff_area_defects=0,diff_capacity_defects=0,derivative_defects=0
   integer :: violations=0, exponent_checks=0, evap_checks=0
@@ -140,14 +143,15 @@ program constitutive_boundary_unit
   SMODL%iQINTF=iopt_intflwnone
   call ASSIGN_STT()
   allocate(work%adj%df_dS(NSTATE))
+  SMODL%iQBSAT=iopt_topmodel_q
   MPARAM%PERCRTE=.1_wp
   do i=1,size(arno_exponents)
     MPARAM%AXV_BEXP=arno_exponents(i)
     do j=1,2
       MPARAM%PERCEXP=real(j,wp)
       MPARAM%QB_POWR=real(j,wp)
-      call MEAN_TIPOW()
-      call QBSATURATN()
+      call par_derive(work%par,'differentiable',ierrDerive,deriveMessage)
+      call require(ierrDerive==0,deriveMessage)
       work%par%param_adjust=MPARAM
       work%par%param_derive=DPARAM
       do k=1,size(upper_levels)
@@ -706,7 +710,7 @@ contains
   subroutine checkSoilParDeriv()
     use multiparam_types, only: par_id
     use par_insert_module, only: put_parset
-    use par_derive_module, only: par_derive, soilParDeriv, nParSoil
+    use par_derive_module, only: soilParDeriv, nParSoil
     implicit none
 
     integer, parameter :: np=10
@@ -725,10 +729,11 @@ contains
     work%par%param_adjust=MPARAM
     call put_parset(x,listParam,work%par,ierr,message)
     call require(ierr==0,message)
-    call par_derive(work%par)
+    call par_derive(work%par,'differentiable',ierr,message)
+    call require(ierr==0,message)
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
     call require(ierr==0,message)
-    call require(all(parIndex==[8,3,4,9,10,7,5,2,0,0,0]),'soil parameter order')
+    call require(all(parIndex==[8,3,4,9,10,7,5,2,0,0]),'soil parameter order')
 
     ! Recompute the forward coefficients for both perturbations of every column.
     do iPar=1,np
@@ -737,7 +742,8 @@ contains
         trial(iPar)=x(iPar)+(2*side-3)*h
         call put_parset(trial,listParam,work%par,ierr,message)
         call require(ierr==0,message)
-        call par_derive(work%par)
+        call par_derive(work%par,'differentiable',ierr,message)
+        call require(ierr==0,message)
         tension(side)=work%par%param_derive%MAXTENS_1
         baseflow(side)=work%par%param_derive%QBSAT
       enddo
@@ -760,18 +766,18 @@ contains
     SMODL%iQSURF=iopt_prms_varnt
     listParam(9)%parname='SAREAMAX'
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
-    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,9,0,0]),'PRMS map')
+    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,9,0]),'PRMS map')
     listParam(9)%parname='LOGLAMB'
     listParam(1)%parname='TISHAPE'
     SMODL%iQSURF=iopt_tmdl_param
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
-    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,0,9,1]),'Gamma map')
-    SMODL%iQSURF=iopt_tmdl_weib
+    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,0,9]),'Weibull map ignores TISHAPE')
+    listParam(1)%parname='RFERR_MLT'
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
-    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,0,9,1]),'Weibull map')
-    listParam(1)%parname='AXV_BEXP'
+    call require(ierr==0,'Weibull map without TISHAPE')
+    listParam(9)%parname='AXV_BEXP'
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
-    call require(ierr/=0,'missing TISHAPE')
+    call require(ierr/=0,'missing LOGLAMB')
     SMODL%iQSURF=iopt_arno_x_vic
     listParam(9)%parname='RFERR_MLT'
     SMODL%iQBSAT=iopt_topmodel_q

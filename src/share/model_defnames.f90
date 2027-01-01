@@ -17,7 +17,6 @@ integer(I4B), parameter ::  iopt_additive_e = 1001, &
                             iopt_arno_x_vic = 4001, &
                             iopt_prms_varnt = 4002, &
                             iopt_tmdl_param = 4003, &
-                            iopt_tmdl_weib  = 4004, & ! reserved for Weibull runoff
                             iopt_perc_f2sat = 5001, &
                             iopt_perc_w2sat = 5002, &
                             iopt_perc_lower = 5003, &

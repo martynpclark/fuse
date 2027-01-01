@@ -194,7 +194,8 @@ MODULE fuse_evaluate_module
   end if
 
   ! Compute derived model parameters (bucket sizes, etc.)
-  CALL PAR_DERIVE(work%par)   ! populates work structure with DPARAM
+  call par_derive(work%par, info%config%physics_mode, ierr, cmessage)
+  if (ierr/=0) then; message=trim(message)//trim(cmessage); return; endif
 
   ! compute fraction of runoff in future time steps (unit hydrograph for hillslope routing)
   CALL QTIMEDELAY(info,                  & !

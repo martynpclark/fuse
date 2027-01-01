@@ -9,14 +9,14 @@ module PAR_DERIVE_module
   public :: PAR_DERIVE, soilParDeriv
 
   ! Locations in the soil parameter map, independent of the model parameter order.
-  integer(i4b), parameter, public :: nParSoil=11
+  integer(i4b), parameter, public :: nParSoil=10
   integer(i4b), parameter, public :: iMaxWatr1=1, iMaxWatr2=2, iFracTen=3, iAxvBexp=4
   integer(i4b), parameter, public :: iPercRte=5, iPercExp=6, iBaseRte=7, iQbPowr=8
-  integer(i4b), parameter, public :: iSareaMax=9, iLogLamb=10, iTiShape=11
+  integer(i4b), parameter, public :: iSareaMax=9, iLogLamb=10
 
 contains
 
-  SUBROUTINE PAR_DERIVE(parStruct)
+  subroutine par_derive(parStruct, physicsMode, ierr, message)
   ! ---------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -40,13 +40,28 @@ contains
   
   IMPLICIT NONE
 
-  type(fuse_param), intent(inout)  :: parStruct
+  type(fuse_param), intent(inout) :: parStruct
+  character(*),     intent(in)    :: physicsMode
+  integer(i4b),     intent(out)   :: ierr
+  character(*),     intent(out)   :: message
+
+  ierr=0
+  message='par_derive/'
   
   CALL BUCKETSIZE()        ! compute bucket size
   IF (SMODL%iQBSAT == iopt_direct_qbs .AND. SMODL%iQSURF /= iopt_tmdl_param) THEN
     ! Neither flux uses the index distribution. Clear values from earlier calls.
     DPARAM%POWLAMB = 0._wp
     DPARAM%MAXPOW  = 0._wp
+  else if (physicsMode=='differentiable') then
+    if (MPARAM%LOGLAMB<=3._wp .or. MPARAM%QB_POWR<1._wp) then
+      ierr=20; message=trim(message)//'expected LOGLAMB > 3 and QB_POWR >= 1'; return
+    endif
+    ! Record the prescribed Weibull shape in the output and working parameters.
+    MPARAM%TISHAPE = 2._wp
+    parStruct%param_adjust%TISHAPE = MPARAM%TISHAPE
+    DPARAM%POWLAMB = meanTiWeibull(MPARAM%LOGLAMB, MPARAM%QB_POWR)
+    DPARAM%MAXPOW  = 0._wp  ! unused for the unbounded Weibull distribution
   ELSE
     CALL MEAN_TIPOW()      ! mean of the power-transformed topo index
   ENDIF
@@ -58,12 +73,22 @@ contains
   
   END SUBROUTINE PAR_DERIVE
 
+  ! Mean of exp(zeta/n) for a shifted Weibull log index with shape 2.
+  pure real(wp) function meanTiWeibull(logLamb,n) result(powLamb)
+    use multiconst, only: pi
+    real(wp), intent(in) :: logLamb, n
+    real(wp) :: xi
+
+    xi = (logLamb-3._wp)/(n*sqrt(pi))
+    powLamb = exp(3._wp/n)*(1._wp + sqrt(pi)*xi*exp(xi**2)*erfc(-xi))
+  end function meanTiWeibull
+
   ! Partial derivatives of the derived coefficients for the two-store model.
   subroutine soilParDeriv(parStruct, listParam, parIndex, dMaxTens1_dPar, dQbsat_dPar, ierr, message)
     use multiparam_types, only: par_id
     use model_defn, only: SMODL
     use model_defnames, only: iopt_direct_qbs, iopt_unlimpow_2, iopt_arno_x_vic, iopt_prms_varnt, &
-                               iopt_tmdl_param, iopt_tmdl_weib
+                               iopt_tmdl_param
     implicit none
 
     type(fuse_param), intent(in)  :: parStruct
@@ -75,7 +100,7 @@ contains
 
     character(9), parameter :: parName(nParSoil) = [character(9) :: &
       'MAXWATR_1', 'MAXWATR_2', 'FRACTEN', 'AXV_BEXP', 'PERCRTE', 'PERCEXP', 'BASERTE', 'QB_POWR', &
-      'SAREAMAX', 'LOGLAMB', 'TISHAPE']
+      'SAREAMAX', 'LOGLAMB']
     logical :: active(nParSoil)
     integer(i4b) :: iPar
 
@@ -91,11 +116,11 @@ contains
 
     ! Inactive parameters have index zero, even when supplied in listParam.
     active=.true.
-    active([iAxvBexp,iSareaMax,iLogLamb,iTiShape])=.false.
+    active([iAxvBexp,iSareaMax,iLogLamb])=.false.
     select case(SMODL%iQSURF)
       case(iopt_arno_x_vic);               active(iAxvBexp)=.true.
       case(iopt_prms_varnt);               active(iSareaMax)=.true.
-      case(iopt_tmdl_param,iopt_tmdl_weib); active([iLogLamb,iTiShape])=.true.
+      case(iopt_tmdl_param);               active(iLogLamb)=.true.
       case default
         ierr=20; message=trim(message)//'unknown surface runoff option'; return
     end select

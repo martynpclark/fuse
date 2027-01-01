@@ -14,7 +14,7 @@ program qbsat_unit
   use q_baseflow_diff_module
   implicit none
   type(fuse_work) :: work
-  integer :: nmod, nold, id, mode
+  integer :: nmod, nold, id, mode, nIndex
   character(16), parameter :: modes(2) = [character(16) :: "original", "differentiable"]
   real(wp) :: original
   character(256) :: name
@@ -38,9 +38,19 @@ program qbsat_unit
   mparam%baserte=3._wp
   mparam%qb_powr=2._wp
   mparam%loglamb=7._wp
-  mparam%tishape=2._wp
   do mode=1,size(modes)
+    mparam%tishape=4.632_wp
+    work%par%param_adjust%tishape=mparam%tishape
     call configure('topmodel_q')
+    nIndex=merge(2,1,modes(mode)=='original')
+    if (count(lparam%parname=='LOGLAMB')/=1 .or. count(lparam%parname=='TISHAPE')/=nIndex-1) error stop 'index list'
+    if (modes(mode)=='differentiable') then
+      call checkWeibull()
+    else
+      call near(mparam%tishape,4.632_wp)
+      call near(work%par%param_adjust%tishape,4.632_wp)
+      if (dparam%maxpow<=0._wp) error stop 'original Gamma cutoff'
+    endif
     nold=numpar
     old_names=lparam%parname
     name=smodl%mname
@@ -54,13 +64,14 @@ program qbsat_unit
     call configure('direct_qbs',routing='rout_lognm')
     if (smodl%modix<=8832 .or. count(lparam%parname=='TIMEDELAY')/=1) error stop 'lognormal direct routing'
     call configure('direct_qbs','tmdl_param')
-    if (count(lparam%parname=='LOGLAMB')/=1 .or. count(lparam%parname=='TISHAPE')/=1) error stop 'runoff parameters'
+    if (count(lparam%parname=='LOGLAMB')/=1 .or. count(lparam%parname=='TISHAPE')/=nIndex-1) error stop 'runoff parameters'
     if (.not.(dparam%powlamb>0)) error stop 'runoff index'
     call near(dparam%qbsat,3._wp)
 
     mparam%tishape=0._wp ! triggers division by zero if the unused index is computed
     call configure('direct_qbs')
-    if (numpar/=nold-2 .or. any(lparam%parname=='LOGLAMB') .or. any(lparam%parname=='TISHAPE')) error stop 'direct list'
+    call near(mparam%tishape,0._wp)
+    if (numpar/=nold-nIndex .or. any(lparam%parname=='LOGLAMB') .or. any(lparam%parname=='TISHAPE')) error stop 'direct list'
     if (count(lparam%parname=='BASERTE')/=1 .or. count(lparam%parname=='QB_POWR')/=1) error stop 'power law'
     if (smodl%modix<=4992 .or. index(smodl%mname,'_QBSAT-2')==0) error stop 'direct name'
     call near(dparam%powlamb,0._wp)
@@ -75,7 +86,7 @@ program qbsat_unit
     call near(work%step%flux%qbase_2,3._wp)
     ! A TOPMODEL reference rate supplied directly must reproduce the same flux.
     mparam%baserte=original
-    call par_derive(work%par)
+    call derive()
     work%par%param_adjust=mparam
     work%step%state1%watr_2=150._wp
     call q_baseflow_diff(work,.false.)
@@ -83,7 +94,7 @@ program qbsat_unit
       real(wp) :: direct_flux
       direct_flux=work%step%flux%qbase_2
       mparam%baserte=3._wp
-      mparam%tishape=2._wp
+      mparam%tishape=4.632_wp
       call configure('topmodel_q')
       call check_default()
       work%par%param_adjust=mparam
@@ -99,6 +110,49 @@ program qbsat_unit
   end do
   print '(a)', 'PASS: QBSAT default, TOPMODEL, direct, both flux paths, runoff, reset and invalid decisions'
 contains
+  subroutine derive()
+    integer :: ierr
+    character(256) :: message
+    call par_derive(work%par,modes(mode),ierr,message)
+    if (ierr/=0) error stop trim(message)
+  end subroutine
+
+  subroutine checkWeibull()
+    ! Independent quadrature in PJ2b-i.3a.iv, Sref=100 mm and BASERTE=803.
+    real(wp), parameter :: means(3)=[7._wp,6.687_wp,7._wp], powers(3)=[1._wp,1.1_wp,2._wp]
+    real(wp), parameter :: moments(3)=[26172.3715075664_wp,3664.56544074888_wp,64.9837611781058_wp]
+    real(wp), parameter :: rates(3)=[.00306812089904751_wp,.00876795132866362_wp,.00950770857065483_wp]
+    integer :: j,ierr
+    character(256) :: message
+
+    mparam%baserte=803._wp
+    do j=1,size(means)
+      mparam%tishape=0._wp
+      work%par%param_adjust%tishape=4.632_wp
+      mparam%loglamb=means(j)
+      mparam%qb_powr=powers(j)
+      call derive()
+      call near(mparam%tishape,2._wp)
+      call near(work%par%param_adjust%tishape,2._wp)
+      call near(work%par%param_derive%powlamb/moments(j),1._wp)
+      call near(work%par%param_derive%qbsat/rates(j),1._wp)
+      call near(dparam%maxpow,0._wp)
+    enddo
+    mparam%loglamb=3._wp
+    call par_derive(work%par,modes(mode),ierr,message)
+    if (ierr==0.or.index(message,'LOGLAMB')==0) error stop 'invalid mean'
+    mparam%loglamb=7._wp
+    mparam%qb_powr=0._wp
+    call par_derive(work%par,modes(mode),ierr,message)
+    if (ierr==0.or.index(message,'QB_POWR')==0) error stop 'invalid exponent'
+    mparam%qb_powr=2._wp
+    mparam%baserte=3._wp
+    mparam%tishape=2._wp
+    call derive()
+    call near(dparam%powlamb/moments(3),1._wp)
+    print '(a)', 'PASS: Weibull POWLAMB and derived QBSAT'
+  end subroutine
+
   subroutine near(x,y)
     real(wp),intent(in) :: x,y
     if (.not.(abs(x-y)<=1.e-12_wp)) then
@@ -147,7 +201,7 @@ contains
     end if
     if (amodl(smodl%modix)%iqbsat/=smodl%iqbsat) error stop 'model index mismatch'
     if (amodl(smodl%modix)%iq_tdh/=smodl%iq_tdh) error stop 'routing index mismatch'
-    call assign_par()
-    call par_derive(work%par)
+    call assign_par(modes(mode))
+    call derive()
   end subroutine
 end program
