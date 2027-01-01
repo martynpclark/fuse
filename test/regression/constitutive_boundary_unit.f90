@@ -175,6 +175,7 @@ program constitutive_boundary_unit
   call checkUpperOverflow()
   call checkPrmsRunoff()
   call checkSoilParDeriv()
+  call checkTopmodelRunoff()
 
   if(strict) then
     if(violations/=0) then
@@ -920,4 +921,75 @@ contains
     SMODL%iQSURF=iopt_arno_x_vic
     print *, 'PASS: PRMS runoff, overflow and reversed state order'
   end subroutine checkPrmsRunoff
+
+  subroutine checkTopmodelRunoff()
+    use q_misscell_diff_module, only: q_misscell_diff
+    use mstate_rhs_diff_module, only: mstate_rhs_diff
+    ! Reference fractions at WATR_2 = MAXWATR_2 from PJ2b-i.3a.iv.
+    real(wp), parameter :: powers(3)=[1._wp,1.1_wp,2._wp]
+    real(wp), parameter :: area(3)=[.0800374901796306_wp,.102458828889074_wp,.245588549815447_wp]
+    real(wp) :: wsat, w, h, slope, lower, upper, g(2), jac(2,2), interior(3), boundary(4)
+    integer :: iu, il, j, k
+
+    context='TOPMODEL saturated area and groundwater feedback'
+    SMODL%iQSURF=iopt_tmdl_param
+    SMODL%iQBSAT=iopt_topmodel_q
+    MPARAM%MAXWATR_1=200._wp
+    MPARAM%MAXWATR_2=100._wp
+    MPARAM%LOGLAMB=7._wp
+    work%step%flux=zero_flux
+    work%adj%df_dS=zero_flux
+    do j=1,size(powers)
+      MPARAM%QB_POWR=powers(j)
+      work%par%param_adjust=MPARAM
+      call par_derive(work%par,'differentiable',ierrDerive,deriveMessage)
+      call require(ierrDerive==0,deriveMessage)
+      ! Use the equivalent storage threshold only to construct boundary tests.
+      wsat=MPARAM%MAXWATR_2*DPARAM%POWLAMB*exp(-3._wp/powers(j))
+      interior=[MPARAM%MAXWATR_2,0.1_wp*MPARAM%MAXWATR_2,0.99_wp*wsat]
+      boundary=[0._wp,tiny(1._wp),wsat,2._wp*wsat]
+      associate(s=>work%step%state1,q=>work%step%flux,dq=>work%adj%df_dS)
+        do iu=1,2
+          il=3-iu
+          CSTATE(iu)%iSNAME=iopt_WATR_1
+          CSTATE(il)%iSNAME=iopt_WATR_2
+          q%EFF_PPT=10._wp
+          s%WATR_1=195._wp
+          do k=1,size(interior)
+            w=interior(k)
+            s%WATR_2=w
+            call qsatexcess_diff(work,.true.)
+            call q_misscell_diff(work,.true.)
+            call mstate_rhs_diff(work,g,jac)
+            if(k==1) call near(q%SATAREA,area(j),'TOPMODEL reference area')
+            slope=dq(il)%SATAREA
+            call require(slope>0._wp,'TOPMODEL increasing area')
+            call near(dq(iu)%SATAREA,0._wp,'TOPMODEL upper slope')
+            call near(dq(il)%QSURF,10._wp*slope,'TOPMODEL runoff slope')
+            call near(dq(il)%OFLOW_1,-5._wp*slope,'TOPMODEL overflow slope')
+            call near(jac(iu,il),-5._wp*slope,'TOPMODEL infiltration slope')
+            h=1.e-5_wp*w
+            s%WATR_2=w-h
+            call qsatexcess_diff(work)
+            lower=q%SATAREA
+            s%WATR_2=w+h
+            call qsatexcess_diff(work)
+            upper=q%SATAREA
+            call require(abs((upper-lower)/(2*h*slope)-1._wp)<derivative_tol,'TOPMODEL centered difference')
+          enddo
+          do k=1,size(boundary)
+            s%WATR_2=boundary(k)
+            dq%SATAREA=1._wp
+            call qsatexcess_diff(work,.true.)
+            call near(q%SATAREA,merge(0._wp,1._wp,k<=2),'TOPMODEL endpoint area')
+            call near(dq(il)%SATAREA,0._wp,'TOPMODEL endpoint slope')
+            call near(dq(iu)%QSURF,0._wp,'TOPMODEL inactive column')
+          enddo
+        enddo
+      end associate
+    enddo
+    call ASSIGN_STT()
+    SMODL%iQSURF=iopt_arno_x_vic
+    print *, 'PASS: TOPMODEL saturated area, state derivatives and groundwater feedback'
+  end subroutine checkTopmodelRunoff
 end program constitutive_boundary_unit
