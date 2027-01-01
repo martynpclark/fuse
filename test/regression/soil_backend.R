@@ -21,6 +21,10 @@ run <- function(id,settings=character(),expected=NULL,mode=1L,model=cfg,solve_fa
   on.exit(unlink(list.files(w,"_daymet_qobs_merged.*[.]nc$",full.names=TRUE)),add=TRUE)
   prepare(model,FALSE)
   ctl <- configure(model,FALSE)
+  if(!is.null(model$qbsat)) {
+    f <- one(w,"Decisions")
+    writeLines(sub("^topmodel_q QBSAT",paste(model$qbsat,"QBSAT"),lines(f)),f)
+  }
   set_physics_mode(ctl,mode)
   if(length(settings)) writeLines(c(lines(ctl),"","[differentiable_solver]",settings),ctl)
   status <- system2(exe,c("-d",basin,"-c",ctl,"-m","def"),stdout="log",stderr="log",timeout=120)
@@ -109,4 +113,55 @@ if(args[4]=="OFF") {
   z <- run("no_snow",cv,model=cases$pulse)
   stopifnot(identical(z$q_instnt,z$q_routed))
 }
+# Only the runoff decision changes in the supported two-store architecture.
+unsupported <- cfg
+unsupported$tuple <- sub("arno_x_vic perc_w2sat","prms_varnt perc_f2sat",cfg$tuple,fixed=TRUE)
+run("unsupported_percolation",expected="requires perc_w2sat",model=unsupported)
+
+# SATAREA is evaluated at the endpoint. QSURF is an interval mean.
+checkRunoff <- function(surface,reference,backend) {
+  model <- cfg
+  model$tuple <- sub("arno_x_vic",surface,cfg$tuple,fixed=TRUE)
+  model$qbsat <- reference
+  id <- paste(surface,reference,backend,sep="_")
+  v <- run(id,sprintf('backend = "%s"',backend),model=model)
+  p <- read_params(path(out,id))
+  logLines <- trimws(lines(path(out,id,"log")))
+  stopifnot(any(grepl(paste0("^QSURF +-> +",surface,"$"),logLines)),
+            any(grepl(paste0("^QBSAT +-> +",reference,"$"),logLines)),
+            !any(grepl("conservative fallback",logLines,fixed=TRUE)))
+  direct <- reference=="direct_qbs"
+  if(!direct || surface=="tmdl_param") {
+    stopifnot(p$TISHAPE==2,p$LOGLAMB>3,p$POWLAMB>0)
+  } else stopifnot(p$POWLAMB==0)
+  q0 <- if(direct) p$BASERTE else p$BASERTE*p$MAXWATR_2/(1000*p$QB_POWR*p$POWLAMB^p$QB_POWR)
+  stopifnot(abs(p$QBSAT/q0-1)<2e-6)
+
+  area <- switch(surface,
+    arno_x_vic={
+      u <- pmax(0,1-v$watr_1/p$MAXWATR_1)
+      tau <- 1e-6/log(2)
+      1-u*(u+tau*log1p(exp(-u/tau)))^(p$AXV_BEXP-1)
+    },
+    prms_varnt={
+      z <- v$watr_1/p$MAXTENS_1
+      p$SAREAMAX*2*z/(z+sqrt(1+4e-6)+sqrt((1-z)^2+4e-6))
+    },
+    tmdl_param={
+      sigma <- 2*(p$LOGLAMB-3)/sqrt(pi)
+      crit <- p$QB_POWR*(log(p$POWLAMB)-log(v$watr_2/p$MAXWATR_2))
+      exp(-(pmax(0,crit-3)/sigma)^2)
+    })
+  keys <- words("satarea watr_1 watr_2 qsurf qbase_2 q_instnt q_routed sub_accept")
+  stopifnot(all(lengths(v[keys])==length(times(model))),all(is.finite(unlist(v[keys]))),
+            max(abs(v$satarea-area))<2e-6,
+            all(v$satarea>=0 & v$satarea<=1),all(v$watr_1>=0),all(v$watr_2>=0),
+            all(v$qsurf>=0),any(v$qsurf>0),all(v$sub_accept>0))
+  cat("PASS:",surface,reference,backend,"\n")
+}
+backends <- if(args[4]=="ON") c("implicit_euler","cvodes") else "implicit_euler"
+for(surface in c("arno_x_vic","prms_varnt","tmdl_param"))
+  for(reference in c("direct_qbs","topmodel_q"))
+    for(backend in backends) checkRunoff(surface,reference,backend)
+cat("PASS:",6L*length(backends),"surface runoff combinations\n")
 cat("PASS: soil backend selection\n")

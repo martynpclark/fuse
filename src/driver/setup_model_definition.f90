@@ -168,13 +168,20 @@ contains
         message=trim(message)//"differentiable physics requires max timestep >= forcing interval"
         return
       endif
-      ! Initial conservative allowlist: the audited two-store Jacobian.
+      ! The three surface runoff options share the two-store Jacobian.
       if (SMODL%iARCH1 /= iopt_onestate_1 .or. SMODL%iARCH2 /= iopt_unlimpow_2) then
         message=trim(message)//"differentiable physics requires onestate_1 and unlimpow_2"
         return
       endif
-      if (SMODL%iQSURF /= iopt_arno_x_vic .or. SMODL%iQPERC /= iopt_perc_w2sat) then
-        message=trim(message)//"differentiable physics requires arno_x_vic and perc_w2sat"
+      select case (SMODL%iQSURF)
+        case (iopt_arno_x_vic, iopt_prms_varnt, iopt_tmdl_param)
+          ! Supported by both soil solvers.
+        case default
+          message=trim(message)//"unsupported surface runoff option for differentiable physics"
+          return
+      end select
+      if (SMODL%iQPERC /= iopt_perc_w2sat) then
+        message=trim(message)//"differentiable physics requires perc_w2sat"
         return
       endif
       if (SMODL%iESOIL /= iopt_sequential .or. SMODL%iQINTF /= iopt_intflwnone) then
