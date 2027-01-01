@@ -69,7 +69,11 @@ fuse_add_unit_test(zero_storage_unit)
 fuse_add_unit_test(state_jacobian_unit)
 set_tests_properties(state_jacobian_unit PROPERTIES PASS_REGULAR_EXPRESSION "state_jacobian_unit PASS")
 
+fuse_add_unit_test(soil_overflow_unit)
+set_source_files_properties(test/regression/soil_overflow_unit.f90 PROPERTIES Fortran_PREPROCESS ON)
+set_tests_properties(soil_overflow_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_overflow_unit PASS")
 if(FUSE_SUNDIALS)
+  target_compile_definitions(soil_overflow_unit PRIVATE FUSE_HAS_CVODES)
   # Keep the two solver families in separate programs.
   add_executable(ida_smoke test/regression/ida_smoke.f90)
   set_target_properties(ida_smoke PROPERTIES
