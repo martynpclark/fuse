@@ -57,6 +57,9 @@ contains
   ! check the need to compute flux derivatives
   comp_dflux = .false.; if(present(want_dflux)) comp_dflux = want_dflux
 
+  ! Clear the inactive state columns when reusing the derivative workspace.
+  if(comp_dflux) dfx_dS(:)%SATAREA = 0._wp
+
   ! saturated area method
   SELECT CASE(SMODL%iQSURF)
   
@@ -145,6 +148,7 @@ contains
   ! ...and, compute surface runoff
   ! ------------------------------
   M_FLUX%QSURF = M_FLUX%EFF_PPT * M_FLUX%SATAREA
+  if(comp_dflux) dfx_dS(:)%QSURF = M_FLUX%EFF_PPT * dfx_dS(:)%SATAREA
 
   end associate  ! end association with variables in the data structures
   END SUBROUTINE QSATEXCESS_DIFF

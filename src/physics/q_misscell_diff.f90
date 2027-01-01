@@ -27,7 +27,7 @@ contains
   USE work_types, only: fuse_work                       ! fuse work type
   USE model_defn                                        ! model definition structure
   USE model_defnames
-  USE smoothers, only: smoother                         ! smoothing function
+  USE smoothers, only: smoother, smoothstep5_w, smoothstep5_dwds
   IMPLICIT NONE
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
@@ -35,6 +35,7 @@ contains
   ! internal
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   REAL(WP), PARAMETER                    :: PSMOOTH=0.05_WP ! smoothing parameter
+  real(wp)                               :: delta, dW_dS
   REAL(WP)                               :: W_FUNC      ! result from smoother
   ! -------------------------------------------------------------------------------------------------
   ! associate variables with elements of data structure
@@ -74,12 +75,21 @@ contains
     ! no tension stores
     M_FLUX%RCHR2EXCS   = 0._WP
     M_FLUX%TENS2FREE_1 = 0._WP
-    ! compute over-flow of free water
-    if(SMODL%iQSURF == iopt_arno_x_vic)then
-      M_FLUX%OFLOW_1 = 0._wp ! no need for overflow since the vic parmaeterization is smoothed now
-    else
-     W_FUNC = SMOOTHER(TSTATE%WATR_1,MPARAM%MAXWATR_1,PSMOOTH)
-     M_FLUX%OFLOW_1     = W_FUNC * (M_FLUX%EFF_PPT - M_FLUX%QSURF)
+    ! VIC already directs all precipitation to surface runoff at capacity.
+    M_FLUX%OFLOW_1 = 0._wp
+    if(comp_dflux) fuseStruct%adj%df_dS(:)%OFLOW_1 = 0._wp
+    if(SMODL%iQSURF /= iopt_arno_x_vic)then
+      delta = PSMOOTH*MPARAM%MAXWATR_1
+      W_FUNC = smoothstep5_w(TSTATE%WATR_1,MPARAM%MAXWATR_1,delta)
+      M_FLUX%OFLOW_1 = W_FUNC * (M_FLUX%EFF_PPT - M_FLUX%QSURF)
+      if(comp_dflux)then
+        dW_dS = smoothstep5_dwds(TSTATE%WATR_1,MPARAM%MAXWATR_1,delta)
+        ! For onestate_1 the first state is WATR_1. QSURF can depend on either layer.
+        associate(df_dS => fuseStruct%adj%df_dS)
+          df_dS(:)%OFLOW_1 = -W_FUNC * df_dS(:)%QSURF
+          df_dS(1)%OFLOW_1 = df_dS(1)%OFLOW_1 + dW_dS * (M_FLUX%EFF_PPT - M_FLUX%QSURF)
+        end associate
+      endif
     endif
    CASE DEFAULT
     print *, "SMODL%iARCH1 must be iopt_tension2_1, iopt_tension1_1, or iopt_onestate_1"

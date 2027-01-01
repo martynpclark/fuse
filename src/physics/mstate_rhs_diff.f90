@@ -69,7 +69,7 @@ contains
   ! compute Jacobian
   if(comp_dflux)then
     if(SMODL%iARCH1 /= iopt_onestate_1) stop "mstate_rhs: only iopt_onestate_1 currently implemented"
-    J_g(1,:) = -M_FLUX%EFF_PPT*df_dS%SATAREA - df_dS%EVAP_1 - df_dS%QPERC_12
+    J_g(1,:) = -df_dS%QSURF - df_dS%EVAP_1 - df_dS%QPERC_12 - df_dS%OFLOW_1
   endif
 
   ! ---------------------------------------------------------------------------------------

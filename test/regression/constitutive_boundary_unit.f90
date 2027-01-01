@@ -167,6 +167,7 @@ program constitutive_boundary_unit
   print *, 'Differentiable evaluations=',diff_cases,' area defects=',diff_area_defects, &
     ' capacity defects=',diff_capacity_defects,' derivative defects=',derivative_defects
 
+  call checkUpperOverflow()
   call checkSoilParDeriv()
 
   if(strict) then
@@ -721,7 +722,7 @@ contains
     call par_derive(work%par)
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
     call require(ierr==0,message)
-    call require(all(parIndex==[8,3,4,9,10,7,5,2]),'soil parameter order')
+    call require(all(parIndex==[8,3,4,9,10,7,5,2,0,0,0]),'soil parameter order')
 
     ! Recompute the forward coefficients for both perturbations of every column.
     do iPar=1,np
@@ -750,10 +751,66 @@ contains
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
     call require(ierr/=0,'missing BASERTE')
     listParam(5)%parname='BASERTE'
+    SMODL%iQSURF=iopt_prms_varnt
+    listParam(9)%parname='SAREAMAX'
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,9,0,0]),'PRMS map')
+    listParam(9)%parname='LOGLAMB'
+    listParam(1)%parname='TISHAPE'
+    SMODL%iQSURF=iopt_tmdl_param
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,0,9,1]),'Gamma map')
+    SMODL%iQSURF=iopt_tmdl_weib
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,0,9,1]),'Weibull map')
+    listParam(1)%parname='AXV_BEXP'
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    call require(ierr/=0,'missing TISHAPE')
+    SMODL%iQSURF=iopt_arno_x_vic
+    listParam(9)%parname='RFERR_MLT'
     SMODL%iQBSAT=iopt_topmodel_q
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
     call require(ierr/=0,'TOPMODEL requires its own QBSAT derivatives')
     print *, 'PASS: soil parameter map and derived coefficient partials'
   end subroutine checkSoilParDeriv
+
+  ! Supply a runoff flux with known partials to isolate the shared overflow calculation.
+  subroutine checkUpperOverflow()
+    use q_misscell_diff_module, only: q_misscell_diff
+    use mstate_rhs_diff_module, only: mstate_rhs_diff
+    real(wp) :: g(2), jac(2,2)
+    integer :: option
+    context='upper overflow and net infiltration'
+    work%par%param_adjust%MAXWATR_1=200._wp
+    work%step%flux=zero_flux
+    work%adj%df_dS=zero_flux
+    work%step%flux%EFF_PPT=10._wp
+    work%step%flux%QSURF=4._wp
+    work%adj%df_dS%QSURF=[.02_wp,.04_wp]
+    do option=2,3
+      SMODL%iQSURF=runoff(option)
+      work%step%state1%WATR_1=190._wp
+      call q_misscell_diff(work,.true.)
+      call near(work%step%flux%OFLOW_1,0._wp,'start of overflow')
+      call require(all(work%adj%df_dS%OFLOW_1==0._wp),'zero slope at start')
+      work%step%state1%WATR_1=195._wp
+      call q_misscell_diff(work,.true.)
+      call mstate_rhs_diff(work,g,jac)
+      call near(work%step%flux%OFLOW_1,3._wp,'midpoint overflow')
+      call near(g(1),3._wp,'midpoint infiltration')
+      call near(jac(1,1),-.01_wp-6._wp*1.875_wp/10._wp,'upper feedback')
+      call near(jac(1,2),-.02_wp,'groundwater feedback')
+      work%step%state1%WATR_1=200._wp
+      call q_misscell_diff(work,.true.)
+      call mstate_rhs_diff(work,g,jac)
+      call near(g(1),0._wp,'no infiltration at capacity')
+      call require(all(jac(1,:)==0._wp),'runoff and overflow slopes cancel')
+    enddo
+    SMODL%iQSURF=iopt_arno_x_vic
+    call q_misscell_diff(work,.true.)
+    call near(work%step%flux%OFLOW_1,0._wp,'VIC overflow')
+    call require(all(work%adj%df_dS%OFLOW_1==0._wp),'VIC overflow reset')
+    print *, 'PASS: upper overflow and state derivatives'
+  end subroutine checkUpperOverflow
 
 end program constitutive_boundary_unit

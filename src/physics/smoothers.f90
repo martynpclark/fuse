@@ -11,7 +11,7 @@ module smoothers
   public :: smooth_power, smooth_fraction
   public:: sigmoid,dsigmoid
   public:: LOGISMOOTH
-  public:: smoother
+  public:: smoother, smoothstep5_w, smoothstep5_dwds
   public:: smax,dsmax
   public:: smin,dsmin
   public:: sfrac,dsfrac
