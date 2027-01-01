@@ -3,7 +3,8 @@
 module cvodes_soil_module
   use iso_c_binding
   use ieee_arithmetic, only: ieee_is_finite
-  use fsundials_core_mod, only: N_Vector, FN_VGetArrayPointer
+  use fsundials_core_mod, only: N_Vector, FN_VGetArrayPointer, SUNMatrix
+  use fsunmatrix_dense_mod, only: FSUNDenseMatrix_Data
   use nrtype, only: wp
   use work_types, only: fuse_work
   use cvodes_solver_module, only: integrate_cvodes, cvodes_work
@@ -18,7 +19,7 @@ module cvodes_soil_module
   private
   public :: solve_cvodes_trial, solve_sequence, callback_counts, retry_trial
   type callback_counts
-    integer :: rhs=0, quad=0, retry=0
+    integer :: rhs=0, quad=0, retry=0, jac=0, quadErrors=0
   end type
   type interval_data
     type(fuse_work) :: base, trial
@@ -105,7 +106,8 @@ contains
     endif
     if (cstate(1)%isname/=iopt_watr_1.or.cstate(2)%isname/=iopt_watr_2) return
     call solve_sequence(cell,cell%num%x0,[0._wp,dt],[cell%step%flux%eff_ppt],[cell%step%force%pet], &
-      solver%cvodes_rtol,interval,calls,flag,msg,solver%cvodes_atol,solver%cvodes_qatol)
+      solver%cvodes_rtol,interval,calls,flag,msg,solver%cvodes_atol,solver%cvodes_qatol, &
+      qrtol=solver%cvodes_qrtol,nonlinCoef=solver%cvodes_nonlin_coef)
     if (flag/=0) then
       result%message='CVODES: '//trim(msg)
       result%stats%rhs_calls=calls(1)%rhs
@@ -115,18 +117,20 @@ contains
     result=interval(1)
   end subroutine
 
-  subroutine solve_sequence(cell,x0,edge,rain,pet,tol,result,calls,flag,msg,atol,qatol)
+  subroutine solve_sequence(cell,x0,edge,rain,pet,tol,result,calls,flag,msg,atol,qatol,analytical,qrtol,nonlinCoef)
+    logical, optional, intent(in) :: analytical
     type(fuse_work), intent(in) :: cell
     real(wp), intent(in) :: x0(2),edge(:),rain(:),pet(:),tol
     type(soil_result), intent(out) :: result(:)
     type(callback_counts), intent(out) :: calls(:)
     integer(c_int), intent(out) :: flag
     character(*), intent(out) :: msg
-    real(wp), optional, intent(in) :: atol,qatol
+    real(wp), optional, intent(in) :: atol,qatol,qrtol,nonlinCoef
     real(wp) :: state_tol,quad_tol
     type(cvodes_work) :: stats(size(rain))
     type(interval_data), allocatable, target :: ctx(:)
     type(c_ptr) :: handles(size(rain))
+    type(c_funptr) :: jacFn
     real(wp) :: x(2,size(rain)),a(9,size(rain)),lo(2),hi(2),start(2),g(2),dt
     integer :: i,n
 
@@ -151,7 +155,12 @@ contains
     quad_tol=state_tol
     if (present(atol)) state_tol=atol
     if (present(qatol)) quad_tol=qatol
-    call integrate_cvodes(soil_rhs,soil_quad,handles,edge,x0,tol,state_tol,quad_tol,x,a,flag,msg,stats)
+    jacFn=c_null_funptr
+    if (present(analytical)) then
+      if (analytical) jacFn=c_funloc(soilJac)
+    endif
+    call integrate_cvodes(soil_rhs,soil_quad,handles,edge,x0,tol,state_tol,quad_tol,x,a,flag,msg,stats,jacFn, &
+                           qrtol,nonlinCoef)
     calls=ctx%calls
     if (flag/=0) return
     do i=1,n
@@ -179,6 +188,8 @@ contains
         r%stats%accepted=int(stats(i)%steps)
         r%stats%rejected=int(stats(i)%errors+stats(i)%quad_errors)
         r%stats%nonconverged=int(stats(i)%nonlinear_failures)
+        calls(i)%quadErrors=int(stats(i)%quad_errors)
+        r%stats%iterations=int(stats(i)%iterations)
         r%stats%max_iterations=-1
         r%flux%soil_steps=r%stats%accepted
         r%flux%soil_rhs=r%stats%rhs_calls
@@ -210,4 +221,28 @@ contains
       start=x(:,i)
     enddo
   end subroutine
+
+  ! CVODES requests df/dS, before scaling by the BDF coefficient.
+  integer(c_int) function soilJac(t,y,fy,matrix,data,tmp1,tmp2,tmp3) bind(C) result(rc)
+    real(c_double), value :: t
+    type(N_Vector) :: y,fy,tmp1,tmp2,tmp3
+    type(SUNMatrix) :: matrix
+    type(c_ptr), value :: data
+    type(interval_data), pointer :: d
+    real(c_double), pointer :: x(:),jac(:,:)
+    real(wp) :: g(2)
+    call c_f_pointer(data,d)
+    x=>FN_VGetArrayPointer(y)
+    rc=-1
+    if (.not.all(ieee_is_finite(x))) return
+    if (retry_trial(d%base,x)) then
+      rc=1
+      return
+    endif
+    jac(1:2,1:2)=>FSUNDenseMatrix_Data(matrix)
+    call reset_soil_trial(d%base,d%trial)
+    d%calls%jac=d%calls%jac+1
+    call evaluate_soil(d%trial,x,g,jac)
+    if (all(ieee_is_finite(jac))) rc=0
+  end function soilJac
 end module

@@ -102,7 +102,7 @@ contains
   integer(i4b) :: n, i, j, k
   integer(i4b) :: nVars
   real(wp) :: obsolete_floor
-  logical(lgt) :: obsolete_floor_seen, cv_controls, newton_controls, refinement_seen
+  logical(lgt) :: obsolete_floor_seen, cv_controls, qrtol_seen, newton_controls, refinement_seen
   character(len=256) :: lookup
   character(len=:), allocatable :: name
   
@@ -119,6 +119,7 @@ contains
   obsolete_floor_seen = .false.
   refinement_seen = .false.
   cv_controls = .false.
+  qrtol_seen = .false.
   newton_controls = .false.
 
   ! ----- load the root TOML table -----
@@ -193,12 +194,19 @@ contains
         case ("differentiable_solver.cvodes_rtol")
           cv_controls=.true.
           call get_value(subtable, trim(keys(j)%key), info%config%diff_solver%cvodes_rtol, stat=istat)
+        case ("differentiable_solver.cvodes_qrtol")
+          cv_controls=.true.
+          qrtol_seen=.true.
+          call get_value(subtable, trim(keys(j)%key), info%config%diff_solver%cvodes_qrtol, stat=istat)
         case ("differentiable_solver.cvodes_atol")
           cv_controls=.true.
           call get_value(subtable, trim(keys(j)%key), info%config%diff_solver%cvodes_atol, stat=istat)
         case ("differentiable_solver.cvodes_qatol")
           cv_controls=.true.
           call get_value(subtable, trim(keys(j)%key), info%config%diff_solver%cvodes_qatol, stat=istat)
+        case ("differentiable_solver.cvodes_nonlin_coef")
+          cv_controls=.true.
+          call get_value(subtable, trim(keys(j)%key), info%config%diff_solver%cvodes_nonlin_coef, stat=istat)
         case ("differentiable_solver.euler_substeps")
           refinement_seen=.true.
           call get_value(subtable, trim(keys(j)%key), info%config%diff_solver%euler_substeps, stat=istat)
@@ -338,8 +346,10 @@ contains
         message=trim(message)//"remove Euler iteration controls when using cvodes"
         ierr=20; return
       endif
-      if (.not.all(ieee_is_finite([s%cvodes_rtol,s%cvodes_atol,s%cvodes_qatol])).or. &
-          min(s%cvodes_rtol,s%cvodes_atol,s%cvodes_qatol)<=0._wp) then
+      ! Older TOML files use cvodes_rtol for both error tests. Resolve after all keys are read.
+      if (.not.qrtol_seen) s%cvodes_qrtol=s%cvodes_rtol
+      if (.not.all(ieee_is_finite([s%cvodes_rtol,s%cvodes_qrtol,s%cvodes_atol,s%cvodes_qatol,s%cvodes_nonlin_coef])).or. &
+          min(s%cvodes_rtol,s%cvodes_qrtol,s%cvodes_atol,s%cvodes_qatol,s%cvodes_nonlin_coef)<=0._wp) then
         message=trim(message)//"cvodes tolerances must be finite and positive"
         ierr=20; return
       endif

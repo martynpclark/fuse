@@ -47,13 +47,16 @@ run <- function(id,settings=character(),expected=NULL,mode=1L,model=cfg,solve_fa
     att <- function(k) ncatt_get(d,0,k)$value
     stopifnot(att("soil_solver")==if(adaptive) "cvodes" else "implicit_euler")
     if(adaptive) {
-      vals <- c(cvodes_rtol=1e-8,cvodes_atol=1e-10,cvodes_qatol=1e-10)
+      vals <- c(cvodes_rtol=1e-6,cvodes_atol=1e-8,cvodes_qatol=1e-8,cvodes_nonlin_coef=1e-6)
       for(k in names(vals)) {
         key <- grep(paste0("^",k," = "),settings,value=TRUE)
         if(length(key)) vals[k] <- as.numeric(sub(".*= ","",key))
       }
-      stopifnot(grepl("BDF",att("cvodes_method")),att("cvodes_rtol")==vals[1],
-                att("cvodes_atol_mm")==vals[2],att("cvodes_qatol_mm")==vals[3])
+      qkey <- grep("^cvodes_qrtol = ",settings,value=TRUE)
+      qrtol <- if(length(qkey)) as.numeric(sub(".*= ","",qkey)) else vals[["cvodes_rtol"]]
+      stopifnot(att("cvodes_qrtol")==qrtol,grepl("BDF",att("cvodes_method")),att("cvodes_rtol")==vals[1],
+                att("cvodes_atol_mm")==vals[2],att("cvodes_qatol_mm")==vals[3],
+                att("cvodes_nonlin_coef")==vals[4])
     }
   })
   if(adaptive) with_nc(para,function(d) {
@@ -98,12 +101,20 @@ if(args[4]=="OFF") {
   run("unavailable",cv,"FUSE_SUNDIALS=ON")
 } else {
   run("mixed",c(cv,"err_iter_dx = 1.0e-8"),"remove Euler iteration controls")
-  for(k in c("cvodes_rtol","cvodes_atol","cvodes_qatol"))
+  for(k in c("cvodes_rtol","cvodes_atol","cvodes_qrtol","cvodes_qatol","cvodes_nonlin_coef"))
     run(k,c(cv,paste(k,"= 0.0")),"cvodes tolerances must be finite and positive")
   # Below machine precision. A failed BDF step must end the run.
   run("impossible",c(cv,"cvodes_rtol = 1.0e-30","cvodes_atol = 1.0e-30","cvodes_qatol = 1.0e-30"),
       solve_failure=TRUE)
   x <- run("adaptive",cv)
+  explicit <- run("explicit_cvodes",c(cv,"cvodes_rtol = 1.0e-6","cvodes_atol = 1.0e-8","cvodes_qrtol = 1.0e-6",
+                                      "cvodes_qatol = 1.0e-8","cvodes_nonlin_coef = 1.0e-6"))
+  stopifnot(identical(x,explicit))
+  relaxed <- run("relaxed_newton",c(cv,"cvodes_nonlin_coef = 1.0e-2"))
+  stopifnot(any(x$num_funcs != relaxed$num_funcs))
+  # The quadrature override precedes the state key to test order independence.
+  split_tol <- run("split_tol",c(cv,"cvodes_qrtol = 1.0e-9","cvodes_rtol = 1.0e-6"))
+  stopifnot(any(x$num_funcs != split_tol$num_funcs))
   chunk <- cfg
   chunk$chunk <- 17L
   stopifnot(identical(x,run("chunks",cv,model=chunk)),!identical(x$watr_1,native$watr_1),

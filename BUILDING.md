@@ -70,16 +70,21 @@ physics_mode = "differentiable"
 
 [differentiable_solver]
 backend = "cvodes"
-cvodes_rtol = 1.0e-8
-cvodes_atol = 1.0e-10
-cvodes_qatol = 1.0e-10
+cvodes_rtol = 1.0e-6
+cvodes_atol = 1.0e-8
+cvodes_qrtol = 1.0e-6
+cvodes_qatol = 1.0e-8
+cvodes_nonlin_coef = 1.0e-6
 ```
 
-The three optional tolerances above are the defaults. Relative tolerance
-is shared. The absolute tolerances apply to storage and integrated water
-amounts respectively (mm). All must be finite and positive. Remove
+The five optional CVODES settings above show the defaults. State error
+control uses `cvodes_rtol` and `cvodes_atol`. Integrated fluxes use
+`cvodes_qrtol` and `cvodes_qatol`. If omitted, `cvodes_qrtol` inherits
+`cvodes_rtol` for compatibility. Both absolute tolerances are in mm.
+The dimensionless Newton convergence coefficient scales the nonlinear stopping criterion relative to the weighted error
+tolerance. All five settings must be finite and positive. Remove
 `err_iter_func` and `err_iter_dx` when selecting CVODES. To return to
-implicit Euler, remove the three CVODES settings and omit `backend` or set
+implicit Euler, remove the five CVODES settings and omit `backend` or set
 it to `"implicit_euler"`. Both solvers enforce `max_timestep_minutes`
 (default 1440) on the forcing interval. CVODES chooses internal steps
 adaptively. Original physics continues to use its own numerics file.

@@ -153,6 +153,7 @@ module implicit_solve_module
    associate(total=>result%stats,s=>part%stats)
      total%rhs_calls=total%rhs_calls+s%rhs_calls
      total%jac_calls=total%jac_calls+s%jac_calls
+     total%iterations=total%iterations+s%iterations
      total%max_iterations=max(total%max_iterations,s%max_iterations)
      total%nonconverged=total%nonconverged+s%nonconverged
      total%rejected=total%rejected+s%rejected
@@ -389,6 +390,7 @@ module implicit_solve_module
    end if
 
    ! A residual check alone is not a Newton iteration.
+   result%stats%iterations = it
    result%stats%max_iterations = it
 
    ! --- compute residual Jacobian J(x) from flux Jacobian Jg(x) ----

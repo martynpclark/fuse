@@ -26,8 +26,10 @@ MODULE DEF_PARAMS_MODULE
     endif
     call handle_err(nf90_put_att(ncid,nf90_global,'cvodes_method','BDF, dense numerical Jacobian, quadrature control'))
     call handle_err(nf90_put_att(ncid,nf90_global,'cvodes_rtol',solver%cvodes_rtol))
+    call handle_err(nf90_put_att(ncid,nf90_global,'cvodes_qrtol',solver%cvodes_qrtol))
     call handle_err(nf90_put_att(ncid,nf90_global,'cvodes_atol_mm',solver%cvodes_atol))
     call handle_err(nf90_put_att(ncid,nf90_global,'cvodes_qatol_mm',solver%cvodes_qatol))
+    call handle_err(nf90_put_att(ncid,nf90_global,'cvodes_nonlin_coef',solver%cvodes_nonlin_coef))
     call handle_err(nf90_put_att(ncid,nf90_global,'cvodes_diagnostics', &
       'sub_accept=steps; sub_reject=state+quad error test failures; sub_noconv=nonlinear failures; max_iterns=-1 unavailable'))
   end subroutine

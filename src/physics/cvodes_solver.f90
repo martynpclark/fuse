@@ -1,4 +1,4 @@
-! Serial CVODES BDF integration with dense numerical Jacobians and quadrature.
+! Serial CVODES BDF integration with dense Jacobians and quadrature.
 ! The caller owns the per-interval callback data for the duration of the call.
 module cvodes_solver_module
   use, intrinsic :: iso_c_binding
@@ -12,8 +12,10 @@ module cvodes_solver_module
   private
   public :: integrate_cvodes, cvodes_rate
 
+  integer(c_long), parameter :: maxSteps=5000_c_long
+
   type, public :: cvodes_work
-    integer(c_long) :: steps=0, jac=0, errors=0, quad_errors=0, nonlinear_failures=0
+    integer(c_long) :: steps=0, jac=0, errors=0, quad_errors=0, nonlinear_failures=0, iterations=0
   end type
 
   abstract interface
@@ -29,7 +31,11 @@ contains
 
   ! Column i contains the endpoint and flux integrals for [edge(i),edge(i+1)].
   ! On failure discard ALL intervals and leave caller arrays unchanged.
-  subroutine integrate_cvodes(rhs,quadrature,data,edge,y0,rtol,atol,qatol,states,amounts,flag,message,stats)
+  subroutine integrate_cvodes(rhs,quadrature,data,edge,y0,rtol,atol,qatol,states,amounts,flag,message,stats,jacFn, &
+                               qrtol,nonlinCoef)
+    real(c_double), optional, intent(in) :: qrtol,nonlinCoef
+    real(c_double) :: quadRtol
+    type(c_funptr), optional, intent(in) :: jacFn
     type(cvodes_work), optional, intent(out) :: stats(:)
     procedure(cvodes_rate) :: rhs, quadrature
     type(c_ptr), intent(in) :: data(:)
@@ -59,8 +65,13 @@ contains
     if (size(states,1)/=n.or.size(states,2)/=count.or.size(amounts,2)/=count) return
     message='Invalid CVODES time, state or tolerance'
     if (.not.all(ieee_is_finite(edge)).or..not.all(ieee_is_finite(y0))) return
-    if (.not.all(ieee_is_finite([rtol,atol,qatol]))) return
-    if (any(edge(2:)<=edge(:count)).or.min(rtol,atol,qatol)<=0.d0) return
+    quadRtol=rtol
+    if (present(qrtol)) quadRtol=qrtol
+    if (.not.all(ieee_is_finite([rtol,atol,quadRtol,qatol]))) return
+    if (present(nonlinCoef)) then
+      if (.not.ieee_is_finite(nonlinCoef).or.nonlinCoef<=0.d0) return
+    endif
+    if (any(edge(2:)<=edge(:count)).or.min(rtol,atol,quadRtol,qatol)<=0.d0) return
 
     ctx=c_null_ptr
     mem=c_null_ptr
@@ -110,6 +121,10 @@ contains
         return
       endif
       if (bad(FCVodeInit(mem,c_funloc(rhs),edge(1),y),'FCVodeInit')) return
+      if (bad(FCVodeSetMaxNumSteps(mem,maxSteps),'FCVodeSetMaxNumSteps')) return
+      if (present(nonlinCoef)) then
+        if (bad(FCVodeSetNonlinConvCoef(mem,nonlinCoef),'FCVodeSetNonlinConvCoef')) return
+      endif
       if (bad(FCVodeSStolerances(mem,rtol,atol),'FCVodeSStolerances')) return
       matrix=>FSUNDenseMatrix(n,n,ctx)
       if (.not.associated(matrix)) then
@@ -122,8 +137,11 @@ contains
         return
       endif
       if (bad(FCVodeSetLinearSolver(mem,linear,matrix),'FCVodeSetLinearSolver')) return
+      if (present(jacFn)) then
+        if (bad(FCVodeSetJacFn(mem,jacFn),'FCVodeSetJacFn')) return
+      endif
       if (bad(FCVodeQuadInit(mem,c_funloc(quadrature),q),'FCVodeQuadInit')) return
-      if (bad(FCVodeQuadSStolerances(mem,rtol,qatol),'FCVodeQuadSStolerances')) return
+      if (bad(FCVodeQuadSStolerances(mem,quadRtol,qatol),'FCVodeQuadSStolerances')) return
       if (bad(FCVodeSetQuadErrCon(mem,1_c_int),'FCVodeSetQuadErrCon')) return
       do i=1,count
         ! Do not let multistep history or a quadrature carry across a forcing jump.
@@ -138,6 +156,14 @@ contains
         rc=FCVode(mem,edge(i+1),y,reached,CV_NORMAL)
         if (rc/=CV_SUCCESS.and.rc/=CV_TSTOP_RETURN) then
           call fail('FCVode',rc)
+          if (FCVodeGetNumSteps(mem,k)==0) then
+            block
+              character(180) :: detail
+              write(detail,'(a,i0,a,i0,a,i0,a,i0,a,es14.6,a,es14.6)') 'FCVode returned ',rc, &
+                ' at interval ',i,', steps ',k(1),' of ',maxSteps,', reached ',reached(1),', target ',edge(i+1)
+              message=detail
+            end block
+          endif
           return
         endif
         if (bad(FCVodeGetQuad(mem,qtime,q),'FCVodeGetQuad')) return
@@ -157,6 +183,8 @@ contains
           stats(i)%quad_errors=k(1)
           if (bad(FCVodeGetNumNonlinSolvConvFails(mem,k),'FCVodeGetNumNonlinSolvConvFails')) return
           stats(i)%nonlinear_failures=k(1)
+          if (bad(FCVodeGetNumNonlinSolvIters(mem,k),'FCVodeGetNumNonlinSolvIters')) return
+          stats(i)%iterations=k(1)
         endif
         endpoints(:,i)=state
         totals(:,i)=integral

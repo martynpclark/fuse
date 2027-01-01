@@ -14,7 +14,7 @@ module soil_integration_module
   integer(i4b), parameter :: soil_failed=0, soil_converged=1, soil_recovered=2
 
   type soil_diagnostics
-    integer(i4b) :: rhs_calls=0, jac_calls=0, max_iterations=0
+    integer(i4b) :: rhs_calls=0, jac_calls=0, max_iterations=0, iterations=0
     integer(i4b) :: accepted=0, rejected=0, nonconverged=0
     logical(lgt) :: clamped=.false.
     real(wp) :: best_merit=huge(1._wp)

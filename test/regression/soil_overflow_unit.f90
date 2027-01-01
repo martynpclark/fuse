@@ -57,6 +57,7 @@ program soil_overflow_unit
   MPARAM%TISHAPE=2._wp
   solver%err_iter_func=1.e-22_wp
   solver%cvodes_rtol=1.e-11_wp
+  solver%cvodes_qrtol=solver%cvodes_rtol
   solver%cvodes_atol=1.e-12_wp
   solver%cvodes_qatol=1.e-12_wp
 
@@ -118,7 +119,7 @@ contains
   subroutine repeatedStorms(b,c)
     real(wp), intent(in) :: b,c
     real(wp), parameter :: storm(*)=[0,20,100,500,200,0,0,0,0,0]
-    integer :: k,cycle,part
+    integer :: k,cycle
     MPARAM%AXV_BEXP=b
     MPARAM%PERCEXP=c
     call derive(10._wp)
@@ -126,9 +127,7 @@ contains
     do cycle=1,3
       overflow=0
       do k=1,size(storm)
-        do part=1,24
-          call advance(storm(k),5._wp,1._wp/24)
-        enddo
+        call advance(storm(k),5._wp,1._wp)
         if(k==5) call checkStorm()
       enddo
       call require(x(1)<190,'no drainage between storms')

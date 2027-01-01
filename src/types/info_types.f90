@@ -264,9 +264,11 @@ module info_types
   real(wp) :: err_iter_dx = 1.e-12_wp   ! scaled state increment tolerance
   real(wp) :: max_timestep_minutes = 1440._wp ! upper limit on forcing interval
   character(16) :: backend = 'implicit_euler'
-  real(wp) :: cvodes_rtol = 1.e-8_wp
-  real(wp) :: cvodes_atol = 1.e-10_wp    ! storage (mm)
-  real(wp) :: cvodes_qatol = 1.e-10_wp   ! integrated flux (mm)
+  real(wp) :: cvodes_rtol = 1.e-6_wp      ! state relative tolerance
+  real(wp) :: cvodes_qrtol = 1.e-6_wp     ! quadrature relative tolerance
+  real(wp) :: cvodes_atol = 1.e-8_wp     ! storage (mm)
+  real(wp) :: cvodes_qatol = 1.e-8_wp    ! integrated flux (mm)
+  real(wp) :: cvodes_nonlin_coef = 1.e-6_wp ! dimensionless Newton convergence coefficient
   integer :: euler_substeps = 1
  end type differentiable_solver_config
 
