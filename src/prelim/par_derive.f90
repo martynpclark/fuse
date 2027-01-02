@@ -9,12 +9,25 @@ module PAR_DERIVE_module
   public :: PAR_DERIVE, soilParDeriv, soilParIndex
 
   ! Locations in the soil parameter map, independent of the model parameter order.
-  integer(i4b), parameter, public :: nParSoil=10
+  integer(i4b), parameter, public :: nParSoil=20
   integer(i4b), parameter, public :: iMaxWatr1=1, iMaxWatr2=2, iFracTen=3, iAxvBexp=4
   integer(i4b), parameter, public :: iPercRte=5, iPercExp=6, iBaseRte=7, iQbPowr=8
   integer(i4b), parameter, public :: iSareaMax=9, iLogLamb=10
+  integer(i4b), parameter, public :: iFrchZne=11, iPercFrac=12, iFprimQb=13, iQbRate2A=14, iQbRate2B=15
+  integer(i4b), parameter, public :: iQbPrms=16, iRtFrac1=17, iSacPmlt=18, iSacPexp=19, iIflwRte=20
+  character(9), parameter, public :: soilParName(nParSoil) = [character(9) :: &
+    'MAXWATR_1','MAXWATR_2','FRACTEN','AXV_BEXP','PERCRTE','PERCEXP','BASERTE','QB_POWR','SAREAMAX','LOGLAMB', &
+    'FRCHZNE','PERCFRAC','FPRIMQB','QBRATE_2A','QBRATE_2B','QB_PRMS','RTFRAC1','SACPMLT','SACPEXP','IFLWRTE']
 
 contains
+
+  ! The topmodel_q enumeration label has no effect on the other groundwater laws.
+  logical function usesSoilIndex()
+    use model_defn, only: SMODL
+    use model_defnames, only: iopt_tmdl_param, iopt_unlimpow_2, iopt_topmodel_q
+    usesSoilIndex = SMODL%iQSURF==iopt_tmdl_param .or. &
+                    (SMODL%iARCH2==iopt_unlimpow_2 .and. SMODL%iQBSAT==iopt_topmodel_q)
+  end function usesSoilIndex
 
   subroutine par_derive(parStruct, physicsMode, ierr, message)
   ! ---------------------------------------------------------------------------------------
@@ -51,7 +64,8 @@ contains
   parStruct%dPowLamb_dLogLamb = 0._wp
   parStruct%dPowLamb_dQbPowr  = 0._wp
   CALL BUCKETSIZE()        ! compute bucket size
-  IF (SMODL%iQBSAT == iopt_direct_qbs .AND. SMODL%iQSURF /= iopt_tmdl_param) THEN
+  IF ((SMODL%iQBSAT == iopt_direct_qbs .AND. SMODL%iQSURF /= iopt_tmdl_param) .OR. &
+      (physicsMode=='differentiable' .and. .not.usesSoilIndex())) THEN
     ! Neither flux uses the index distribution. Clear values from earlier calls.
     DPARAM%POWLAMB = 0._wp
     DPARAM%MAXPOW  = 0._wp
@@ -99,55 +113,76 @@ contains
   subroutine soilParIndex(listParam, parIndex, ierr, message)
     use multiparam_types, only: par_id
     use model_defn, only: SMODL
-    use model_defnames, only: iopt_direct_qbs, iopt_topmodel_q, iopt_unlimpow_2, &
-                               iopt_arno_x_vic, iopt_prms_varnt, iopt_tmdl_param
+    use model_defnames, only: classifySoil, soilRejected, iopt_tension2_1, iopt_tens2pll_2, &
+      iopt_unlimfrc_2, iopt_unlimpow_2, iopt_fixedsiz_2, iopt_arno_x_vic, iopt_prms_varnt, &
+      iopt_perc_lower, iopt_rootweight, iopt_intflwsome
     type(par_id), intent(in) :: listParam(:)
     integer(i4b), intent(out) :: parIndex(nParSoil), ierr
     character(*), intent(out) :: message
-
-    character(9), parameter :: parName(nParSoil) = [character(9) :: &
-      'MAXWATR_1', 'MAXWATR_2', 'FRACTEN', 'AXV_BEXP', 'PERCRTE', 'PERCEXP', 'BASERTE', 'QB_POWR', &
-      'SAREAMAX', 'LOGLAMB']
     logical :: active(nParSoil)
-    integer(i4b) :: iPar
+    integer(i4b) :: iPar, j, status, column(nParSoil)
+    character(160) :: reason
 
-    ierr=0
-    message='soilParIndex/'
+    ! Map compatible structures before their flux derivatives are enabled.
+    ! On failure never expose a partially populated map or a previous mapping.
     parIndex=0
-
-    if (SMODL%iARCH2/=iopt_unlimpow_2 .or. &
-        (SMODL%iQBSAT/=iopt_direct_qbs .and. SMODL%iQBSAT/=iopt_topmodel_q)) then
-      ierr=20; message=trim(message)//'unsupported groundwater option'; return
+    ierr=20
+    call classifySoil(SMODL,status,reason)
+    if (status==soilRejected) then
+      message='soilParIndex/'//trim(reason)
+      return
     endif
 
-    ! Inactive parameters have index zero, even when supplied in listParam.
-    active=.true.
-    active([iAxvBexp,iSareaMax,iLogLamb])=.false.
-    select case(SMODL%iQSURF)
-      case(iopt_arno_x_vic);               active(iAxvBexp)=.true.
-      case(iopt_prms_varnt);               active(iSareaMax)=.true.
-      case(iopt_tmdl_param);               active(iLogLamb)=.true.
-      case default
-        ierr=20; message=trim(message)//'unknown surface runoff option'; return
+    active=.false.
+    active([iMaxWatr1,iMaxWatr2,iFracTen])=.true.
+    active(iFrchZne)=SMODL%iARCH1==iopt_tension2_1
+    select case(SMODL%iARCH2)
+      case(iopt_tens2pll_2)
+        active([iPercFrac,iFprimQb,iQbRate2A,iQbRate2B])=.true.
+      case(iopt_unlimfrc_2)
+        active(iQbPrms)=.true.
+      case(iopt_unlimpow_2,iopt_fixedsiz_2)
+        active([iBaseRte,iQbPowr])=.true.
     end select
 
-    if (SMODL%iQBSAT==iopt_topmodel_q) active(iLogLamb)=.true.
+    ! TOPMODEL runoff can require both parameters independently of baseflow.
+    if (usesSoilIndex()) active([iLogLamb,iQbPowr])=.true.
+    active(iAxvBexp)=SMODL%iQSURF==iopt_arno_x_vic
+    active(iSareaMax)=SMODL%iQSURF==iopt_prms_varnt
+    active(iRtFrac1)=SMODL%iESOIL==iopt_rootweight
+    active(iIflwRte)=SMODL%iQINTF==iopt_intflwsome
+    if (SMODL%iQPERC==iopt_perc_lower) then
+      active([iSacPmlt,iSacPexp])=.true.
+    else
+      active([iPercRte,iPercExp])=.true.
+    endif
 
+    column=0
     do iPar=1,nParSoil
       if (.not.active(iPar)) cycle
-      if (count(listParam%parname==parName(iPar))/=1) then
-        ierr=20; message=trim(message)//'missing or duplicate parameter '//parName(iPar); return
+      do j=1,size(listParam)
+        if (listParam(j)%parname/=soilParName(iPar)) cycle
+        if (column(iPar)/=0) then
+          message='soilParIndex/duplicate parameter '//soilParName(iPar)
+          return
+        endif
+        column(iPar)=j
+      enddo
+      if (column(iPar)==0) then
+        message='soilParIndex/missing parameter '//soilParName(iPar)
+        return
       endif
-      parIndex(iPar)=findloc(listParam%parname,parName(iPar),dim=1)
     enddo
-
+    parIndex=column
+    ierr=0
+    message=''
   end subroutine soilParIndex
 
   ! Partial derivatives of the derived coefficients for the two-store model.
   subroutine soilParDeriv(parStruct, listParam, parIndex, dMaxTens1_dPar, dQbsat_dPar, ierr, message)
     use multiparam_types, only: par_id
     use model_defn, only: SMODL
-    use model_defnames, only: iopt_direct_qbs
+    use model_defnames, only: iopt_direct_qbs, classifySoil, soilActive
     implicit none
 
     type(fuse_param), intent(in)  :: parStruct
@@ -157,8 +192,18 @@ contains
     integer(i4b),     intent(out) :: ierr
     character(*),     intent(out) :: message
 
+    integer(i4b) :: status
+
+    parIndex=0
     dMaxTens1_dPar=0._wp
     dQbsat_dPar=0._wp
+    ! Pending structures have a valid map but no complete derived partials yet.
+    call classifySoil(SMODL,status)
+    if (status/=soilActive) then
+      ierr=20
+      message='soilParDeriv/unsupported soil structure'
+      return
+    endif
     call soilParIndex(listParam,parIndex,ierr,message)
     if (ierr/=0) return
 

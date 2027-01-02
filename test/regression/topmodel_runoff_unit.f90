@@ -44,7 +44,7 @@ program topmodel_runoff_unit
     if(ierr==0) error stop 'duplicate LOGLAMB'
     names(11)%parname='TISHAPE'
     call soilParIndex(names,idx,ierr,message)
-    if(ierr/=0 .or. any(idx/=[8,3,4,0,10,7,5,2,0,9])) error stop 'soil parameter map'
+    if(ierr/=0 .or. any(idx(:10)/=[8,3,4,0,10,7,5,2,0,9]).or.any(idx(11:)/=0)) error stop 'soil parameter map'
     do i=1,size(means)
       do j=1,size(powers)
         x=[means(i),powers(j),400._wp,3._wp]

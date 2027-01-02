@@ -734,8 +734,9 @@ contains
     call require(ierr==0,message)
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
     call require(ierr==0,message)
-    call require(all(parIndex==[8,3,4,9,10,7,5,2,0,0]),'soil parameter order')
+    call require(all(parIndex(:10)==[8,3,4,9,10,7,5,2,0,0]),'soil parameter order')
 
+    call require(all(parIndex(11:)==0),'inactive soil parameters')
     ! Recompute the forward coefficients for both perturbations of every column.
     do iPar=1,np
       do side=1,2
@@ -767,12 +768,12 @@ contains
     SMODL%iQSURF=iopt_prms_varnt
     listParam(9)%parname='SAREAMAX'
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
-    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,9,0]),'PRMS map')
+    call require(ierr==0.and.all(parIndex(:10)==[8,3,4,0,10,7,5,2,9,0]),'PRMS map')
     listParam(9)%parname='LOGLAMB'
     listParam(1)%parname='TISHAPE'
     SMODL%iQSURF=iopt_tmdl_param
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
-    call require(ierr==0.and.all(parIndex==[8,3,4,0,10,7,5,2,0,9]),'Weibull map ignores TISHAPE')
+    call require(ierr==0.and.all(parIndex(:10)==[8,3,4,0,10,7,5,2,0,9]),'Weibull map ignores TISHAPE')
     listParam(1)%parname='RFERR_MLT'
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
     call require(ierr==0,'Weibull map without TISHAPE')

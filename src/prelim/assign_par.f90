@@ -101,7 +101,10 @@ contains
     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'FRCHZNE  '  ! PRMS: frac tension storage in recharge zone (-)
     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'FRACTEN  '  ! frac total storage as tension storage (-)
     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'MAXWATR_1'  ! maximum total storage in layer1 (mm)
-    MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'FRACLOWZ '  ! fraction of soil excess to lower zone (-)
+    ! Preserve the original list. No current soil flux depends on FRACLOWZ.
+    if (physicsMode=='original') then
+      MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'FRACLOWZ '
+    endif
    CASE(iopt_tension1_1,iopt_onestate_1) ! (need to define tension and free storage -- even if one state)
     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'FRACTEN  '  ! frac total storage as tension storage (-)
     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'MAXWATR_1'  ! maximum total storage in layer1 (mm)
@@ -114,8 +117,8 @@ contains
   ! ---------------------------------------------------------------------------------------
   SELECT CASE(SMODL%iARCH2)
    CASE(iopt_tens2pll_2) ! tension reservoir plus two parallel tanks
-    MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'PERCFRAC '  ! fraction of percolation to tension storage (-)
-    MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'FPRIMQB  '  ! SAC: fraction of baseflow in primary resvr (-)
+    MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'PERCFRAC '  ! fraction of percolation bypassing tension storage (-)
+    MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'FPRIMQB  '  ! SAC: fraction of free capacity in primary reservoir (-)
     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'MAXWATR_2'  ! maximum total storage in layer2 (mm)
     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'QBRATE_2A ' ! baseflow depletion rate for primary resvr (day-1)
     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'QBRATE_2B ' ! baseflow depletion rate for secondary resvr (day-1)
@@ -194,7 +197,9 @@ contains
     IF (SMODL%iARCH2.EQ.iopt_tens2pll_2 .OR. SMODL%iARCH2.EQ.iopt_unlimfrc_2 .OR. &
         SMODL%iARCH2.EQ.iopt_fixedsiz_2) THEN
      MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'LOGLAMB  '  ! mean value of the log-transformed topographic index (m)
-     MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'TISHAPE  '  ! shape parameter for the topo index Gamma distribution (-)
+     if (physicsMode=='original') then
+       MPAR=MPAR+1; LPARAM(MPAR)%PARNAME = 'TISHAPE  '  ! Gamma shape
+     endif
     ENDIF
     ! need the topmodel power if we don't have it for baseflow
     IF (SMODL%iARCH2.EQ.iopt_tens2pll_2 .OR. SMODL%iARCH2.EQ.iopt_unlimfrc_2 .OR. &
