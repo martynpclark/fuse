@@ -3,6 +3,8 @@ module model_defnames
 ! Programmers: David McInerney and Dmitri Kavetski (University of Adelaide)
 USE nrtype
 implicit none
+! Structural incompatibility is independent of differentiable implementation status.
+integer(I4B), parameter :: soilRejected=-1, soilPending=0, soilActive=1
 ! parameterised descriptions
 integer(I4B), parameter ::  iopt_additive_e = 1001, &
                             iopt_multiplc_e = 1002, &
@@ -52,6 +54,55 @@ pure logical function sac_percolation_compatible(arch2) result(compatible)
 integer(I4B), intent(in) :: arch2
 compatible = (arch2 == iopt_tens2pll_2 .or. arch2 == iopt_fixedsiz_2)
 end function sac_percolation_compatible
+
+! Called before state assignment by the driver and before soil derivative requests.
+! Keep the historical model enumeration unchanged, including invalid SAC pairs.
+pure subroutine classifySoil(model,status,reason)
+  use model_defn_types, only: UMODEL
+  type(UMODEL), intent(in) :: model
+  integer(I4B), intent(out) :: status
+  character(*), optional, intent(out) :: reason
+
+  status=soilRejected
+  if(present(reason)) reason='unknown soil decision'
+  if(.not.any(model%iARCH1==[iopt_onestate_1,iopt_tension1_1,iopt_tension2_1])) return
+  if(.not.any(model%iARCH2==[iopt_unlimpow_2,iopt_unlimfrc_2,iopt_fixedsiz_2,iopt_tens2pll_2])) return
+  if(.not.any(model%iQSURF==[iopt_arno_x_vic,iopt_prms_varnt,iopt_tmdl_param])) return
+  if(.not.any(model%iQPERC==[iopt_perc_w2sat,iopt_perc_f2sat,iopt_perc_lower])) return
+  if(.not.any(model%iESOIL==[iopt_sequential,iopt_rootweight])) return
+  if(.not.any(model%iQINTF==[iopt_intflwnone,iopt_intflwsome])) return
+  if(.not.any(model%iQBSAT==[iopt_direct_qbs,iopt_topmodel_q])) return
+  if(model%iQBSAT==iopt_direct_qbs.and.model%iARCH2/=iopt_unlimpow_2)then
+    if(present(reason)) reason='direct_qbs requires unlimpow_2'
+    return
+  endif
+  ! Evaporation draws from at most two tension stores. With both in the upper
+  ! layer EVAP_2 is zero, so a third tension store could fill but never dry.
+  if(model%iARCH1==iopt_tension2_1.and.model%iARCH2==iopt_tens2pll_2)then
+    if(present(reason)) reason='evaporation supports at most two tension stores'
+    return
+  endif
+  if(model%iARCH1/=iopt_onestate_1.and.model%iQPERC==iopt_perc_w2sat)then
+    if(present(reason)) reason='perc_w2sat requires onestate_1'
+    return
+  endif
+  if(model%iQPERC==iopt_perc_lower.and..not.sac_percolation_compatible(model%iARCH2))then
+    if(present(reason)) reason='perc_lower requires finite groundwater storage'
+    return
+  endif
+
+  status=soilPending
+  if(model%iARCH1/=iopt_onestate_1.or.model%iARCH2/=iopt_unlimpow_2)then
+    if(present(reason)) reason='differentiable physics requires onestate_1 and unlimpow_2'
+  else if(model%iQPERC/=iopt_perc_w2sat)then
+    if(present(reason)) reason='differentiable physics requires perc_w2sat'
+  else if(model%iESOIL/=iopt_sequential.or.model%iQINTF/=iopt_intflwnone)then
+    if(present(reason)) reason='differentiable physics requires sequential and intflwnone'
+  else
+    status=soilActive
+    if(present(reason)) reason=''
+  endif
+end subroutine classifySoil
 ! ------------------------------------------
 elemental function desc_str2int(name)result(res)
 ! Purpose: Converts a string description into its corresponding integer value.
@@ -89,6 +140,7 @@ case("no_intrcep"); res = iopt_no_intrcep
 case("gr5h_intrc"); res = iopt_gr5h_intrc
 case("topmodel_q"); res = iopt_topmodel_q
 case("direct_qbs"); res = iopt_direct_qbs
+case("TENS1A");  res = iopt_TENS1A
 case("TENS1B");  res = iopt_TENS1B
 case("TENS_1");  res = iopt_TENS_1
 case("FREE_1");  res = iopt_FREE_1
@@ -110,6 +162,7 @@ integer(I4B), intent(in) :: intVal
 character(10) :: res
 ! Start procedure here
 selectcase(intVal)
+case(iopt_TENS1A); res = "TENS1A"
 case(iopt_TENS1B); res = "TENS1B"
 case(iopt_TENS_1); res = "TENS_1"
 case(iopt_FREE_1); res = "FREE_1"

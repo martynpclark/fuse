@@ -268,6 +268,12 @@ try_test("reference_control_equivalence",{
   record("reference_control_equivalence","PASS","only exact canonical original can be normalized")
 })
 try_test("unsupported_store",run("unsupported_store",cases$anchor,1L,reject="requires onestate_1"))
+# Both pathways retain the two-tension-store evaporation limit.
+three_tension <- modifyList(cases$sac,list(tuple=sub("tension1_1","tension2_1",cases$sac$tuple,fixed=TRUE)))
+for (mode in 0:1) {
+  id <- paste0("three_tension_reject_",mode)
+  try_test(id,run(id,three_tension,mode,reject="evaporation supports at most two tension stores"))
+}
 # WB3b.2a: SAC demand must have a finite lower-zone capacity. Check the
 # common compatibility rule before the differentiable allowlist, and
 # before parameter/output files or optimizer callbacks are created.

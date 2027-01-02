@@ -18,7 +18,7 @@ USE fuse_fileManager,only:SETNGS_PATH,M_DECISIONS     ! defines data directory
 USE model_defn,ONLY:NDEC,SMODL,AMODL,&                ! defines model decisions
   LIST_RFERR,LIST_ARCH1,LIST_ARCH2,LIST_QSURF,LIST_QPERC,LIST_ESOIL,&
   LIST_QINTF,LIST_Q_TDH,LIST_SNOWM,LIST_INTRC,LIST_QBSAT
-USE model_defnames,ONLY:DESC_STR2INT
+USE model_defnames,ONLY:DESC_STR2INT, iopt_tension2_1, iopt_tens2pll_2
 USE model_numerix,only:solution_method,temporal_error_control,implicit_euler,ts_fixed
 IMPLICIT NONE
 ! Input
@@ -189,7 +189,8 @@ DO ISW_INTRC=1,SIZE(LIST_INTRC) ! (interception options)
             LIST_ARCH2(ISW_ARCH2)%MCOMPONENT /= 'unlimpow_2') CYCLE
         DO ISW_ARCH1=1,SIZE(LIST_ARCH1)  ! (upper-layer architecture options)
          DO ISW_RFERR=1,SIZE(LIST_RFERR)  ! (rainfall error options)
-          ! don't allow a lower tension tank when there are two upper ones
+          ! Evaporation supports two tension stores. With both in the upper layer,
+          ! EVAP_2 is zero and a lower tension store has no drying mechanism.
           IF (LIST_ARCH1(ISW_ARCH1)%MCOMPONENT.EQ.'tension2_1'.AND. &
               LIST_ARCH2(ISW_ARCH2)%MCOMPONENT.EQ.'tens2pll_2') CYCLE
           ! don't allow percolation below field capacity if there are multiple upper tanks
@@ -241,6 +242,8 @@ END DO MODEL_OPTIONS
 ! check that a model was identified
 IF (IX_MODEL.EQ.0) THEN
  MESSAGE='f-SELECTMODL/invalid model combination (check QBSAT and ARCH2)'
+ IF (SMODL%iARCH1==iopt_tension2_1.and.SMODL%iARCH2==iopt_tens2pll_2) &
+   MESSAGE='f-SELECTMODL/evaporation supports at most two tension stores (tension2_1 with tens2pll_2)'
  ERR=1; RETURN
 ENDIF
 SMODL%MODIX = IX_MODEL  ! FUSE model index

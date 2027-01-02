@@ -129,6 +129,7 @@ contains
     end associate
   endif
   if(present(inputs))then
+    allocate(inputs%dG(nState,size(inputs%dRunoff)))
     inputs%dRunoff=inputs%dQsurf+inputs%dOflow
     do iState=1,nState
       select case(cState(iState)%iSNAME)

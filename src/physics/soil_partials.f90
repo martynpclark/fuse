@@ -3,9 +3,8 @@ module soil_partials_module
   use work_types, only: fuse_work
   use multiparam_types, only: par_id
   use par_derive_module, only: soilParDeriv, nParSoil
-  use model_defn, only: SMODL, nState
-  use model_defnames, only: iopt_onestate_1, iopt_unlimpow_2, iopt_intflwnone, &
-                             iopt_sequential, iopt_perc_w2sat
+  use model_defn, only: SMODL, nState, cState
+  use model_defnames, only: classifySoil, soilActive
   implicit none
   private
   public :: soilParPartials, soilInputPartials, prepareSoilPartials, checkSoilPartials
@@ -23,14 +22,17 @@ module soil_partials_module
   ! Two independent forcing columns. All other soil fluxes have zero input partials.
   type soilInputPartials
     real(wp) :: dQsurf(2)=0._wp, dOflow(2)=0._wp, dEvap(2)=0._wp
-    real(wp) :: dG(2,2)=0._wp, dRunoff(2)=0._wp
+    real(wp), allocatable :: dG(:,:) ! active states by independent inputs
+    real(wp) :: dRunoff(2)=0._wp
   end type
 
 contains
 
   logical function supported()
-    supported=nState==2 .and. SMODL%iARCH1==iopt_onestate_1 .and. SMODL%iARCH2==iopt_unlimpow_2 &
-      .and. SMODL%iQINTF==iopt_intflwnone .and. SMODL%iESOIL==iopt_sequential .and. SMODL%iQPERC==iopt_perc_w2sat
+    integer(i4b) :: status
+    call classifySoil(SMODL,status)
+    supported=status==soilActive.and.nState>0.and.allocated(cState)
+    if(supported) supported=size(cState)==nState
   end function supported
 
   ! Call after par_derive for each new parameter set, never inside the solver iteration.

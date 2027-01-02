@@ -55,7 +55,7 @@ MODULE model_defn
    size(LIST_QPERC)*size(LIST_ESOIL)*size(LIST_QINTF)*size(LIST_Q_TDH)*size(LIST_SNOWM)*size(LIST_INTRC)*size(LIST_QBSAT)
  TYPE(UMODEL),DIMENSION(max_models)    :: AMODL           ! (model definition -- all)
  TYPE(UMODEL)                          :: SMODL           ! (model definition -- single model)
- TYPE(SNAMES),DIMENSION(8)             :: CSTATE          ! (list of model states for SMODL)
+ TYPE(SNAMES), ALLOCATABLE             :: CSTATE(:)          ! (list of model states for SMODL)
  TYPE(FNAMES),DIMENSION(50)            :: C_FLUX          ! (list of model fluxes for SMODL)
  INTEGER(I4B)                          :: NSTATE=0        ! number of model states
  INTEGER(I4B)                          :: N_FLUX=0        ! number of model fluxes

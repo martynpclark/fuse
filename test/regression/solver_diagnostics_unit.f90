@@ -4,9 +4,9 @@ program solver_diagnostics_unit
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan, ieee_positive_inf
   use work_types, only: fuse_work
   use info_types, only: differentiable_solver_config
-  use model_defn, only: nState, SMODL, CSTATE
-  use model_defnames, only: iopt_onestate_1, iopt_unlimpow_2, iopt_WATR_1, iopt_WATR_2, &
-                            iopt_tension1_1, iopt_TENS_1, iopt_FREE_1
+  use model_defn, only: nState, SMODL
+  use model_defnames, only: iopt_onestate_1, iopt_unlimpow_2, iopt_tension1_1
+  use assign_stt_module, only: assign_stt
   use multiparam, only: DPARAM
   use multiforce, only: deltim
   use model_numerix, only: NUM_FUNCS, NUM_JACOBIAN, NUMSUB_ACCEPT, NUMSUB_REJECT, &
@@ -39,11 +39,9 @@ program solver_diagnostics_unit
   integer(i4b) :: ierr
   character(len=256) :: message
 
-  nState = 2
   SMODL%iARCH1 = iopt_onestate_1
   SMODL%iARCH2 = iopt_unlimpow_2
-  CSTATE(1)%iSNAME = iopt_WATR_1
-  CSTATE(2)%iSNAME = iopt_WATR_2
+  call assign_stt()
   work%par%param_adjust%MAXWATR_1 = 200._wp
   work%par%param_adjust%MAXWATR_2 = 400._wp
   DPARAM%MAXTENS_1 = 100._wp
@@ -130,11 +128,8 @@ program solver_diagnostics_unit
 
   ! A three-state bidirectional exchange problem links the same production
   ! solver against the manufactured RHS, not a new constitutive structure.
-  nState=3
   SMODL%iARCH1=iopt_tension1_1
-  CSTATE(1)%iSNAME=iopt_TENS_1
-  CSTATE(2)%iSNAME=iopt_FREE_1
-  CSTATE(3)%iSNAME=iopt_WATR_2
+  call assign_stt()
   work%par%param_derive%MAXFREE_1=100._wp
   deallocate(work%adj%df_dS)
   allocate(work%adj%df_dS(3))

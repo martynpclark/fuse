@@ -125,7 +125,8 @@ DO routing_pass=1,2
           DO ISW_ARCH1=1,SIZE(LIST_ARCH1)
            ! (loop through rainfall error options)
            DO ISW_RFERR=1,SIZE(LIST_RFERR)
-            ! don't allow a lower tension tank when there are two upper ones
+            ! Evaporation supports two tension stores. With both in the upper layer,
+            ! EVAP_2 is zero and a lower tension store has no drying mechanism.
             IF (LIST_ARCH1(ISW_ARCH1)%MCOMPONENT(1:10).EQ.'tension2_1'.AND. &
                 LIST_ARCH2(ISW_ARCH2)%MCOMPONENT(1:10).EQ.'tens2pll_2') CYCLE
             ! don't allow percolation below field capacity if there are multiple upper tanks

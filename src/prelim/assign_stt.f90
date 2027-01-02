@@ -25,46 +25,31 @@ contains
   USE model_defnames
   IMPLICIT NONE
   ! ---------------------------------------------------------------------------------------
-  NSTATE=0
-  !CSTATE(:)%SNAME(1:6) = 'NO_USE'
-  ! ---------------------------------------------------------------------------------------
-  ! (1) DEFINE STATE VARIABLES IN THE UPPER LAYER
-  ! ---------------------------------------------------------------------------------------
-  SELECT CASE(SMODL%iARCH1)
-   CASE(iopt_tension2_1)
-    CSTATE(NSTATE+1)%iSNAME = iopt_TENS1A
-    CSTATE(NSTATE+2)%iSNAME = iopt_TENS1B
-    CSTATE(NSTATE+3)%iSNAME = iopt_FREE_1
-    NSTATE = NSTATE+3
-   CASE(iopt_tension1_1)
-    CSTATE(NSTATE+1)%iSNAME = iopt_TENS_1
-    CSTATE(NSTATE+2)%iSNAME = iopt_FREE_1
-    NSTATE = NSTATE+2
-   CASE(iopt_onestate_1)
-    CSTATE(NSTATE+1)%iSNAME = iopt_WATR_1
-    NSTATE = NSTATE+1
-   CASE DEFAULT
-    print *, "MDEFN(IMOD)%iARCH1 must be iopt_tension2_1, iopt_tension1_1, or iopt_onestate_1"
-    STOP
-  END SELECT
-  ! ---------------------------------------------------------------------------------------
-  ! (2) DEFINE STATE VARIABLES IN THE LOWER LAYER
-  ! ---------------------------------------------------------------------------------------
-  SELECT CASE(SMODL%iARCH2)
-   CASE(iopt_tens2pll_2)
-    CSTATE(NSTATE+1)%iSNAME = iopt_TENS_2
-    CSTATE(NSTATE+2)%iSNAME = iopt_FREE2A
-    CSTATE(NSTATE+3)%iSNAME = iopt_FREE2B
-    NSTATE = NSTATE+3
-   CASE(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2,iopt_fixedsiz_2)  
-    CSTATE(NSTATE+1)%iSNAME = iopt_WATR_2
-    NSTATE = NSTATE+1
-   CASE DEFAULT
-    print *, "SMODL%iARCH2 must be iopt_tens2pll_2, iopt_unlimfrc_2, iopt_unlimpow_2"
-    print *, "  iopt_topmdexp_2, or iopt_fixedsiz_2"
-    STOP
-  END SELECT
-  ! ---------------------------------------------------------------------------------------
+  integer(I4B), allocatable :: upper(:),lower(:)
+
+  ! State layout is independent of which flux derivatives are enabled.
+  select case(SMODL%iARCH1)
+    case(iopt_tension2_1)
+      upper=[iopt_TENS1A,iopt_TENS1B,iopt_FREE_1]
+    case(iopt_tension1_1)
+      upper=[iopt_TENS_1,iopt_FREE_1]
+    case(iopt_onestate_1)
+      upper=[iopt_WATR_1]
+    case default
+      error stop 'ASSIGN_STT: unknown upper architecture'
+  end select
+  select case(SMODL%iARCH2)
+    case(iopt_tens2pll_2)
+      lower=[iopt_TENS_2,iopt_FREE2A,iopt_FREE2B]
+    case(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2,iopt_fixedsiz_2)
+      lower=[iopt_WATR_2]
+    case default
+      error stop 'ASSIGN_STT: unknown lower architecture'
+  end select
+  NSTATE=size(upper)+size(lower)
+  if(allocated(CSTATE)) deallocate(CSTATE)
+  allocate(CSTATE(NSTATE))
+  CSTATE%iSNAME=[upper,lower]
   END SUBROUTINE ASSIGN_STT
 
 end module ASSIGN_STT_module

@@ -148,6 +148,9 @@ contains
     integer(i4b), intent(out) :: err
     character(*), intent(out) :: message
 
+    integer(i4b) :: soilStatus
+    character(160) :: reason
+
     err = 20
     message = "validate_physics_mode/"
     ! Apply the same structural compatibility rule to both physics paths.
@@ -168,24 +171,9 @@ contains
         message=trim(message)//"differentiable physics requires max timestep >= forcing interval"
         return
       endif
-      ! The three surface runoff options share the two-store Jacobian.
-      if (SMODL%iARCH1 /= iopt_onestate_1 .or. SMODL%iARCH2 /= iopt_unlimpow_2) then
-        message=trim(message)//"differentiable physics requires onestate_1 and unlimpow_2"
-        return
-      endif
-      select case (SMODL%iQSURF)
-        case (iopt_arno_x_vic, iopt_prms_varnt, iopt_tmdl_param)
-          ! Supported by both soil solvers.
-        case default
-          message=trim(message)//"unsupported surface runoff option for differentiable physics"
-          return
-      end select
-      if (SMODL%iQPERC /= iopt_perc_w2sat) then
-        message=trim(message)//"differentiable physics requires perc_w2sat"
-        return
-      endif
-      if (SMODL%iESOIL /= iopt_sequential .or. SMODL%iQINTF /= iopt_intflwnone) then
-        message=trim(message)//"differentiable physics requires sequential and intflwnone"
+      call classifySoil(SMODL,soilStatus,reason)
+      if (soilStatus/=soilActive) then
+        message=trim(message)//trim(reason)
         return
       endif
       if (SMODL%iINTRC /= iopt_no_intrcep) then
