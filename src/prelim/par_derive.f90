@@ -6,7 +6,16 @@ module PAR_DERIVE_module
   implicit none
   
   private
-  public :: PAR_DERIVE, soilParDeriv, soilParIndex
+  public :: PAR_DERIVE, soilParDeriv, soilParIndex, soilCapacityDeriv
+
+  ! First dimension follows listParam, so each capacity gradient is contiguous.
+  integer(i4b), parameter, public :: nSoilCap=8
+  integer(i4b), parameter, public :: iMaxTens1=1, iMaxTens2=2, iMaxFree1=3, iMaxFree2=4
+  integer(i4b), parameter, public :: iMaxTens1A=5, iMaxTens1B=6, iMaxFree2A=7, iMaxFree2B=8
+
+  interface soilParDeriv
+    module procedure soilParDerivFull, soilParDerivUpper
+  end interface
 
   ! Locations in the soil parameter map, independent of the model parameter order.
   integer(i4b), parameter, public :: nParSoil=20
@@ -178,38 +187,95 @@ contains
     message=''
   end subroutine soilParIndex
 
-  ! Partial derivatives of the derived coefficients for the two-store model.
-  subroutine soilParDeriv(parStruct, listParam, parIndex, dMaxTens1_dPar, dQbsat_dPar, ierr, message)
+  ! Differentiate BUCKETSIZE at fixed physical parameters other than the
+  ! requested column. This setup is available before flux activation.
+  subroutine soilCapacityDeriv(parStruct,listParam,parIndex,dCap,ierr,message)
+    use multiparam_types, only: par_id
+    type(fuse_param), intent(in) :: parStruct
+    type(par_id), intent(in) :: listParam(:)
+    integer(i4b), intent(out) :: parIndex(nParSoil),ierr
+    real(wp), intent(out) :: dCap(:,:)
+    character(*), intent(out) :: message
+    integer(i4b) :: it,ir,ip
+
+    parIndex=0
+    dCap=0._wp
+    if (size(dCap,1)/=size(listParam).or.size(dCap,2)/=nSoilCap) then
+      ierr=20
+      message='soilCapacityDeriv/expected one row per parameter and one column per capacity'
+      return
+    endif
+    call soilParIndex(listParam,parIndex,ierr,message)
+    if (ierr/=0) return
+
+    it=parIndex(iFracTen)
+    ir=parIndex(iFrchZne)
+    ip=parIndex(iFprimQb)
+    associate(p=>parStruct%param_adjust)
+      ! Both layers share FRACTEN. The complementary fractions sum to one.
+      dCap(parIndex(iMaxWatr1),iMaxTens1)=p%FRACTEN
+      dCap(parIndex(iMaxWatr2),iMaxTens2)=p%FRACTEN
+      dCap(parIndex(iMaxWatr1),iMaxFree1)=1._wp-p%FRACTEN
+      dCap(parIndex(iMaxWatr2),iMaxFree2)=1._wp-p%FRACTEN
+      dCap(it,iMaxTens1)= p%MAXWATR_1
+      dCap(it,iMaxTens2)= p%MAXWATR_2
+      dCap(it,iMaxFree1)=-p%MAXWATR_1
+      dCap(it,iMaxFree2)=-p%MAXWATR_2
+
+      ! For child capacity f*C, differentiate as f*dC + C*df. Unused
+      ! subdivisions remain zero and their split fractions are never read.
+      if (ir>0) then
+        dCap(:,iMaxTens1A)=p%FRCHZNE*dCap(:,iMaxTens1)
+        dCap(:,iMaxTens1B)=(1._wp-p%FRCHZNE)*dCap(:,iMaxTens1)
+        dCap(ir,iMaxTens1A)=p%FRACTEN*p%MAXWATR_1
+        dCap(ir,iMaxTens1B)=-dCap(ir,iMaxTens1A)
+      endif
+      if (ip>0) then
+        dCap(:,iMaxFree2A)=p%FPRIMQB*dCap(:,iMaxFree2)
+        dCap(:,iMaxFree2B)=(1._wp-p%FPRIMQB)*dCap(:,iMaxFree2)
+        dCap(ip,iMaxFree2A)=(1._wp-p%FRACTEN)*p%MAXWATR_2
+        dCap(ip,iMaxFree2B)=-dCap(ip,iMaxFree2A)
+      endif
+    end associate
+  end subroutine soilCapacityDeriv
+
+  ! Retain the PJ2b vector interface for callers that need MAXTENS_1 only.
+  subroutine soilParDerivUpper(parStruct,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    use multiparam_types, only: par_id
+    type(fuse_param), intent(in) :: parStruct
+    type(par_id), intent(in) :: listParam(:)
+    integer(i4b), intent(out) :: parIndex(nParSoil),ierr
+    real(wp), intent(out) :: dMaxTens1_dPar(size(listParam)),dQbsat_dPar(size(listParam))
+    character(*), intent(out) :: message
+    real(wp) :: dCap(size(listParam),nSoilCap)
+
+    call soilParDerivFull(parStruct,listParam,parIndex,dCap,dQbsat_dPar,ierr,message)
+    dMaxTens1_dPar=dCap(:,iMaxTens1)
+  end subroutine soilParDerivUpper
+
+  subroutine soilParDerivFull(parStruct,listParam,parIndex,dCap,dQbsat_dPar,ierr,message)
     use multiparam_types, only: par_id
     use model_defn, only: SMODL
     use model_defnames, only: iopt_direct_qbs, classifySoil, soilActive
-    implicit none
-
-    type(fuse_param), intent(in)  :: parStruct
-    type(par_id),     intent(in)  :: listParam(:)
-    integer(i4b),     intent(out) :: parIndex(nParSoil)
-    real(wp),         intent(out) :: dMaxTens1_dPar(size(listParam)), dQbsat_dPar(size(listParam))
-    integer(i4b),     intent(out) :: ierr
-    character(*),     intent(out) :: message
-
+    type(fuse_param), intent(in) :: parStruct
+    type(par_id), intent(in) :: listParam(:)
+    integer(i4b), intent(out) :: parIndex(nParSoil),ierr
+    real(wp), intent(out) :: dCap(:,:),dQbsat_dPar(size(listParam))
+    character(*), intent(out) :: message
     integer(i4b) :: status
 
     parIndex=0
-    dMaxTens1_dPar=0._wp
+    dCap=0._wp
     dQbsat_dPar=0._wp
-    ! Pending structures have a valid map but no complete derived partials yet.
+    ! Reference rate partials and production fluxes are still restricted.
     call classifySoil(SMODL,status)
     if (status/=soilActive) then
       ierr=20
       message='soilParDeriv/unsupported soil structure'
       return
     endif
-    call soilParIndex(listParam,parIndex,ierr,message)
+    call soilCapacityDeriv(parStruct,listParam,parIndex,dCap,ierr,message)
     if (ierr/=0) return
-
-    ! MAXTENS_1 = FRACTEN * MAXWATR_1
-    dMaxTens1_dPar(parIndex(iFracTen))  = parStruct%param_adjust%MAXWATR_1
-    dMaxTens1_dPar(parIndex(iMaxWatr1)) = parStruct%param_adjust%FRACTEN
 
     ! With direct baseflow BASERTE is the reference rate itself.
     if (SMODL%iQBSAT==iopt_direct_qbs) then
@@ -230,6 +296,6 @@ contains
       dQbsat_dPar(parIndex(iQbPowr))   = -q0*(1._wp/n + log(powLamb) + n*parStruct%dPowLamb_dQbPowr/powLamb)
     end associate
 
-  end subroutine soilParDeriv
+  end subroutine soilParDerivFull
 
 end module PAR_DERIVE_module

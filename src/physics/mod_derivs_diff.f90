@@ -3,7 +3,7 @@ module MOD_DERIVS_DIFF_module
   use soil_partials_module, only: soilParPartials, soilInputPartials, checkSoilPartials, iEffPpt
   USE nrtype
   USE work_types, only: fuse_work
-  use par_derive_module, only: nParSoil
+  use par_derive_module, only: nParSoil, iMaxTens1
   USE qsatexcess_diff_module, only: qsatexcess_diff
   USE evap_upper_diff_module, only: evap_upper_diff
   USE evap_lower_diff_module, only: evap_lower_diff
@@ -56,7 +56,7 @@ contains
     fuseStruct%adj%df_dS%QBASE_2=0._wp
   endif
   if(present(par))then
-    call computeFluxes(par%parIndex,par%dMaxTens1_dPar,par%dQbsat_dPar)
+    call computeFluxes(par%parIndex,par%dCap_dPar(:,iMaxTens1),par%dQbsat_dPar)
   else
     call computeFluxes()
   endif

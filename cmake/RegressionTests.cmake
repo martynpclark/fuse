@@ -82,6 +82,8 @@ fuse_add_unit_test(soil_option_matrix_unit)
 set_tests_properties(soil_option_matrix_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_option_matrix_unit PASS")
 fuse_add_unit_test(soil_parameter_map_unit)
 set_tests_properties(soil_parameter_map_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_parameter_map_unit PASS")
+fuse_add_unit_test(soil_capacity_unit)
+set_tests_properties(soil_capacity_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_capacity_unit PASS")
 fuse_add_unit_test(state_jacobian_unit)
 set_tests_properties(state_jacobian_unit PROPERTIES PASS_REGULAR_EXPRESSION "state_jacobian_unit PASS")
 
