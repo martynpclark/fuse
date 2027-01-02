@@ -1,6 +1,6 @@
 module MOD_DERIVS_DIFF_module
 
-  use soil_partials_module, only: soilParPartials, soilInputPartials, checkSoilPartials, iEffPpt
+  use soil_partials_module, only: soilParPartials, soilInputPartials, checkSoilPartials
   USE nrtype
   USE work_types, only: fuse_work
   use par_derive_module, only: nParSoil, iMaxTens1, iMaxTens1A, iMaxTens1B, iMaxTens2, iRtFrac1, nSoilCap
@@ -89,8 +89,7 @@ contains
       integer(i4b), optional, intent(in) :: parIndex(nParSoil)
       real(wp), optional, intent(in) :: dCap(:,:), dQbsat_dPar(:)
 
-      call qsatexcess_diff(fuseStruct,comp_dflux,parIndex)
-      if(present(inputs)) inputs%dQsurf(iEffPpt)=fuseStruct%step%flux%SATAREA
+      call qsatexcess_diff(fuseStruct,comp_dflux,parIndex,inputs)
       call evaporation_diff(fuseStruct,comp_dflux,parIndex,dCap,inputs)
       call qinterflow_diff(fuseStruct,comp_dflux)
       call qpercolate_diff(fuseStruct,comp_dflux,parIndex)

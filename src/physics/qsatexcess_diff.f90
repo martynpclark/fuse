@@ -7,7 +7,7 @@ module QSATEXCESS_DIFF_MODULE
 
 contains 
 
-  SUBROUTINE QSATEXCESS_DIFF(fuseStruct, want_dflux, parIndex)
+  SUBROUTINE QSATEXCESS_DIFF(fuseStruct, want_dflux, parIndex, inputs)
   ! -------------------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -24,6 +24,7 @@ contains
   USE model_defnames
   use par_derive_module, only: nParSoil, iMaxWatr1, iAxvBexp, iFracTen, iSareaMax, &
                                iLogLamb, iQbPowr, iMaxWatr2
+  use soil_partials_module, only: soilInputPartials, iEffPpt
   use multiconst, only: pi
   use smoothers, only: smooth_power, power_eps, smooth_fraction, evap_eps
   IMPLICIT NONE
@@ -32,6 +33,7 @@ contains
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
   ! Supplying the validated soilParIndex map requests fixed-input runoff partials.
   integer(i4b), intent(in), optional :: parIndex(nParSoil)
+  type(soilInputPartials), intent(inout), optional :: inputs
   ! internal variables -- vic
   real(wp) :: u, unsaturated, d_unsat_du, d_unsat_db, ds_dw
   ! internal variables -- prms
@@ -59,17 +61,20 @@ contains
   comp_dflux = .false.; if(present(want_dflux)) comp_dflux = want_dflux
 
   ! Clear the inactive state columns when reusing the derivative workspace.
-  if(comp_dflux) dfx_dS(:)%SATAREA = 0._wp
+  if(comp_dflux)then
+    if(.not.allocated(fuseStruct%adj%df_dS)) error stop "QSATEXCESS_DIFF: missing state workspace"
+    if(size(dfx_dS)/=nState) error stop "QSATEXCESS_DIFF: state dimension"
+    dfx_dS(:)%SATAREA = 0._wp
+  endif
 
   if(present(parIndex))then
     if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "QSATEXCESS_DIFF: missing parameter workspace"
-    if(maxval(parIndex)>size(fuseStruct%adj%df_dPar)) error stop "QSATEXCESS_DIFF: invalid soil map"
+    if(minval(parIndex)<0.or.maxval(parIndex)>size(fuseStruct%adj%df_dPar)) error stop "QSATEXCESS_DIFF: invalid soil map"
     ! Only active parameters have positive column indices.
     select case(SMODL%iQSURF)
       case(iopt_arno_x_vic)
         if(min(parIndex(iMaxWatr1),parIndex(iAxvBexp))<1) error stop "QSATEXCESS_DIFF: invalid VIC map"
       case(iopt_prms_varnt)
-        if(SMODL%iARCH1/=iopt_onestate_1) error stop "QSATEXCESS_DIFF: PRMS partials require onestate_1"
         if(minval(parIndex([iMaxWatr1,iFracTen,iSareaMax]))<1) error stop "QSATEXCESS_DIFF: invalid PRMS map"
       case(iopt_tmdl_param)
         if(minval(parIndex([iLogLamb,iQbPowr,iMaxWatr2]))<1) error stop "QSATEXCESS_DIFF: invalid TOPMODEL map"
@@ -125,30 +130,37 @@ contains
       ! Smooth the diagnostic tension fraction once, before the cap on TENS_1.
       chiTens = TSTATE%WATR_1/DPARAM%MAXTENS_1
       call smooth_fraction(chiTens, evap_eps, phi, dphi_dz)
-      M_FLUX%SATAREA = MPARAM%SAREAMAX * phi
-
-      if(present(parIndex))then
-        ! MAXTENS_1 = FRACTEN * MAXWATR_1. Both factors enter through chiTens.
-        areaScale = -MPARAM%SAREAMAX*chiTens*dphi_dz
-        fuseStruct%adj%df_dPar(parIndex(iMaxWatr1))%SATAREA = areaScale/MPARAM%MAXWATR_1
-        fuseStruct%adj%df_dPar(parIndex(iFracTen))%SATAREA  = areaScale/MPARAM%FRACTEN
-        fuseStruct%adj%df_dPar(parIndex(iSareaMax))%SATAREA = phi
-      endif
-
-      if(comp_dflux)then
-        do iState=1,nState
-          if(cState(iState)%iSNAME==iopt_WATR_1)then
-            dfx_dS(iState)%SATAREA = MPARAM%SAREAMAX * dphi_dz / DPARAM%MAXTENS_1
-          endif
-        enddo
-      endif
     case(iopt_tension1_1,iopt_tension2_1)
-      ! TENS_1 is a prognostic storage or the sum of the two tension stores.
-      M_FLUX%SATAREA = MIN(TSTATE%TENS_1/DPARAM%MAXTENS_1, 1._wp) * MPARAM%SAREAMAX
-      if(comp_dflux) stop "qsatexcess: PRMS derivatives require onestate_1"
+      ! XTRY_2_STR supplies either explicit tension water or TENS_1A + TENS_1B.
+      ! Retain the original cap. At equality the derivative is not unique:
+      ! take the branch reached by decreasing storage or increasing capacity.
+      chiTens = TSTATE%TENS_1/DPARAM%MAXTENS_1
+      phi = min(chiTens,1._wp)
+      dphi_dz = merge(1._wp,0._wp,chiTens<=1._wp)
     case default
-      stop "qsatexcess: unknown upper-layer architecture"
+      error stop "qsatexcess: unknown upper-layer architecture"
     end select
+    M_FLUX%SATAREA = MPARAM%SAREAMAX * phi
+
+    if(present(parIndex))then
+      ! MAXTENS_1 = FRACTEN * MAXWATR_1 for all three architectures.
+      ! At fixed primitive stores FRCHZNE changes neither the tension sum
+      ! nor its total capacity, even when the capacity is split.
+      areaScale = -MPARAM%SAREAMAX*chiTens*dphi_dz
+      fuseStruct%adj%df_dPar(parIndex(iMaxWatr1))%SATAREA = areaScale/MPARAM%MAXWATR_1
+      fuseStruct%adj%df_dPar(parIndex(iFracTen))%SATAREA  = areaScale/MPARAM%FRACTEN
+      fuseStruct%adj%df_dPar(parIndex(iSareaMax))%SATAREA = phi
+    endif
+
+    if(comp_dflux)then
+      ds_dw = MPARAM%SAREAMAX*dphi_dz/DPARAM%MAXTENS_1
+      do iState=1,nState
+        select case(cState(iState)%iSNAME)
+          case(iopt_WATR_1,iopt_TENS_1,iopt_TENS1A,iopt_TENS1B)
+            dfx_dS(iState)%SATAREA = ds_dw
+        end select
+      enddo
+    endif
 
    ! ------------------------------------------------------------------------------------------------
    ! ----- TOPMODEL (shifted Weibull distribution of the log topographic index) ---------------------
@@ -204,6 +216,12 @@ contains
   ! ------------------------------
   M_FLUX%QSURF = M_FLUX%EFF_PPT * M_FLUX%SATAREA
   if(comp_dflux) dfx_dS(:)%QSURF = M_FLUX%EFF_PPT * dfx_dS(:)%SATAREA
+
+  ! The input derivative is defined even at zero effective precipitation.
+  if(present(inputs))then
+    inputs%dQsurf=0._wp
+    inputs%dQsurf(iEffPpt)=M_FLUX%SATAREA
+  endif
 
   ! Hold effective precipitation fixed. Its snow sensitivities belong to the caller.
   if(present(parIndex)) fuseStruct%adj%df_dPar(:)%QSURF = M_FLUX%EFF_PPT * fuseStruct%adj%df_dPar(:)%SATAREA
