@@ -7,7 +7,7 @@ module EVAP_UPPER_DIFF_module
 
 contains
 
-  SUBROUTINE EVAP_UPPER_DIFF(fuseStruct, want_dflux)
+  SUBROUTINE EVAP_UPPER_DIFF(fuseStruct, want_dflux, dMaxTens1_dPar)
   ! -------------------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -27,6 +27,8 @@ contains
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
+  ! Supplying the tension-capacity partials from soilParDeriv requests parameter derivatives.
+  real(wp), intent(in), optional :: dMaxTens1_dPar(:)
   ! local variables
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   integer(i4b)                           :: iState      ! state index
@@ -38,6 +40,7 @@ contains
   real(wp)                               :: maxRate_1b  ! maximum forcing for the secondary tension tank
   real(wp)                               :: dphi_dz     ! derivative w.r.t. dimensionless storage
   real(wp)                               :: dphi_dx     ! derivative w.r.t. storage
+  real(wp)                               :: chiTens, devap_dMaxTens1
   real(wp)                               :: devap_dx    ! derivative in evaporation w.r.t. storage
   ! -------------------------------------------------------------------------------------------------
   ! associate variables with elements of data structure
@@ -53,6 +56,13 @@ contains
 
   ! check the need to compute flux derivatives
   comp_dflux = .false.; if(present(want_dflux)) comp_dflux = want_dflux
+
+  if(present(dMaxTens1_dPar))then
+    if(SMODL%iARCH1/=iopt_onestate_1 .or. SMODL%iESOIL/=iopt_sequential) &
+      error stop "evap_upper: parameter partials require onestate_1 and sequential"
+    if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "evap_upper: missing parameter workspace"
+    if(size(dMaxTens1_dPar)/=size(fuseStruct%adj%df_dPar)) error stop "evap_upper: parameter size mismatch"
+  endif
 
   ! ---------------------------------------------------------------------------------------
   SELECT CASE(SMODL%iARCH1)  ! upper layer architecture
@@ -96,7 +106,8 @@ contains
      case(iopt_tension1_1)
       call smooth_fraction(TSTATE%TENS_1/DPARAM%MAXTENS_1, evap_eps, phi, dphi_dz)
      case(iopt_onestate_1) ! NOTE: use WATR_1
-      call smooth_fraction(TSTATE%WATR_1/DPARAM%MAXTENS_1, evap_eps, phi, dphi_dz)
+      chiTens = TSTATE%WATR_1/DPARAM%MAXTENS_1
+      call smooth_fraction(chiTens, evap_eps, phi, dphi_dz)
     end select ! no need for default because checked above
 
     ! calculate the maximum evap rate for the upper layer
@@ -110,6 +121,14 @@ contains
     M_FLUX%EVAP_1  = maxRate*phi 
 
     ! ----- compute derivatives ---------------------------------------------------------
+    if(present(dMaxTens1_dPar))then
+      ! Hold WATR_1 and PET fixed. MAXTENS_1 depends on MAXWATR_1 and FRACTEN.
+      devap_dMaxTens1 = -maxRate*dphi_dz*chiTens/DPARAM%MAXTENS_1
+      fuseStruct%adj%df_dPar(:)%EVAP_1 = devap_dMaxTens1*dMaxTens1_dPar
+      fuseStruct%adj%df_dPar(:)%EVAP_1A = 0._wp
+      fuseStruct%adj%df_dPar(:)%EVAP_1B = 0._wp
+    endif
+
     if(comp_dflux)then
      
      ! Chain the dimensionless derivative to physical storage.

@@ -7,7 +7,7 @@ module EVAP_LOWER_DIFF_MODULE
 
 contains
 
-  SUBROUTINE EVAP_LOWER_DIFF(fuseStruct, want_dflux)
+  SUBROUTINE EVAP_LOWER_DIFF(fuseStruct, want_dflux, want_dpar)
   ! -------------------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -26,6 +26,7 @@ contains
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
+  logical(lgt), intent(in), optional :: want_dpar
   ! internal
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   ! -------------------------------------------------------------------------------------------------
@@ -41,6 +42,15 @@ contains
 
   ! check the need to compute flux derivatives
   comp_dflux = .false.; if(present(want_dflux)) comp_dflux = want_dflux
+
+  ! There is no lower-layer evaporation from unlimited groundwater.
+  if(present(want_dpar))then
+    if(want_dpar)then
+      if(SMODL%iARCH2/=iopt_unlimpow_2) error stop "evap_lower: parameter partials require unlimpow_2"
+      if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "evap_lower: missing parameter workspace"
+      fuseStruct%adj%df_dPar(:)%EVAP_2 = 0._wp
+    endif
+  endif
 
   ! ---------------------------------------------------------------------------------------
   SELECT CASE(SMODL%iARCH2)  ! lower layer architecture

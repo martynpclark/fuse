@@ -72,6 +72,8 @@ fuse_add_unit_test(topmodel_baseflow_unit)
 set_tests_properties(topmodel_baseflow_unit PROPERTIES PASS_REGULAR_EXPRESSION "topmodel_baseflow_unit PASS")
 fuse_add_unit_test(vic_prms_runoff_unit)
 set_tests_properties(vic_prms_runoff_unit PROPERTIES PASS_REGULAR_EXPRESSION "vic_prms_runoff_unit PASS")
+fuse_add_unit_test(evap_percolation_unit)
+set_tests_properties(evap_percolation_unit PROPERTIES PASS_REGULAR_EXPRESSION "evap_percolation_unit PASS")
 fuse_add_unit_test(state_jacobian_unit)
 set_tests_properties(state_jacobian_unit PROPERTIES PASS_REGULAR_EXPRESSION "state_jacobian_unit PASS")
 

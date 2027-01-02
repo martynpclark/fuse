@@ -7,7 +7,7 @@ module QPERCOLATE_DIFF_module
 
 contains
 
-  SUBROUTINE QPERCOLATE_DIFF(fuseStruct, want_dflux)
+  SUBROUTINE QPERCOLATE_DIFF(fuseStruct, want_dflux, parIndex)
   ! ---------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -22,17 +22,19 @@ contains
   USE work_types, only: fuse_work                       ! fuse work type
   USE model_defn                                        ! model definition structure
   USE model_defnames                                    ! model definition names
+  use par_derive_module, only: nParSoil, iMaxWatr1, iPercRte, iPercExp
   use smoothers, only : sfrac, dsfrac, smooth_power, power_eps
   IMPLICIT NONE
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
+  integer(i4b), intent(in), optional :: parIndex(nParSoil)
   ! internal
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   integer(i4b)                           :: iState      ! state index
   real(wp)                               :: phi         ! smoothed fraction of free water
   real(wp)                               :: dphi_dx     ! derivative in smoothed fraction of free water
-  real(wp)                               :: response, dresponse_dx
+  real(wp)                               :: response, dresponse_dx, dresponse_dc, chi1
   real(wp)                               :: dqperc_dx   ! derivative of percolation fux w.r.t. water state
   REAL(WP)                               :: LZ_PD       ! lower zone percolation demand
   real(wp), parameter                    :: ms=1.e-4_wp ! smoothing in sfrac(smax) function
@@ -50,6 +52,13 @@ contains
   ! check the need to compute flux derivatives
   comp_dflux = .false.; if(present(want_dflux)) comp_dflux = want_dflux
 
+  if(present(parIndex))then
+    if(SMODL%iQPERC/=iopt_perc_w2sat) error stop "qpercolate: parameter partials require perc_w2sat"
+    if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "qpercolate: missing parameter workspace"
+    if(minval(parIndex([iMaxWatr1,iPercRte,iPercExp]))<1 .or. &
+       maxval(parIndex)>size(fuseStruct%adj%df_dPar)) error stop "qpercolate: invalid soil map"
+  endif
+
   ! ---------------------------------------------------------------------------------------
   SELECT CASE(SMODL%iQPERC)
 
@@ -64,7 +73,19 @@ contains
       select case(SMODL%iQPERC)
        case(iopt_perc_w2sat)
         ! Total storage already has a physical upper bound.
-        call smooth_power(TSTATE%WATR_1/MPARAM%MAXWATR_1, c, power_eps, response, dresponse_dx)
+        chi1 = TSTATE%WATR_1/MPARAM%MAXWATR_1
+        if(present(parIndex))then
+          call smooth_power(chi1, c, power_eps, response, dresponse_dx, dresponse_dc)
+          ! At fixed WATR_1 the capacity changes chi1. The rate partial remains valid at k=0.
+          associate(df => fuseStruct%adj%df_dPar)
+            df(:)%QPERC_12 = 0._wp
+            df(parIndex(iMaxWatr1))%QPERC_12 = -k*dresponse_dx*chi1/MPARAM%MAXWATR_1
+            df(parIndex(iPercRte))%QPERC_12 = response
+            df(parIndex(iPercExp))%QPERC_12 = k*dresponse_dc
+          end associate
+        else
+          call smooth_power(chi1, c, power_eps, response, dresponse_dx)
+        endif
         if(comp_dflux) dqperc_dx = k*dresponse_dx/MPARAM%MAXWATR_1
        case(iopt_perc_f2sat)
         ! Outside the differentiable allowlist. Preserve the free-water law.
