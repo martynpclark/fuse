@@ -3,7 +3,7 @@ module MOD_DERIVS_DIFF_module
   use soil_partials_module, only: soilParPartials, soilInputPartials, checkSoilPartials, iEffPpt
   USE nrtype
   USE work_types, only: fuse_work
-  use par_derive_module, only: nParSoil, iMaxTens1
+  use par_derive_module, only: nParSoil, iMaxTens1, iMaxTens1A, iMaxTens1B, iMaxTens2, iRtFrac1, nSoilCap
   USE qsatexcess_diff_module, only: qsatexcess_diff
   USE evap_upper_diff_module, only: evap_upper_diff
   USE evap_lower_diff_module, only: evap_lower_diff
@@ -16,9 +16,30 @@ module MOD_DERIVS_DIFF_module
   implicit none
 
   private
-  public :: MOD_DERIVS_DIFF
+  public :: MOD_DERIVS_DIFF, evaporation_diff
 
 contains
+
+  ! Component entry point for every compatible soil architecture. Call after
+  ! XTRY_2_STR. Obtain parIndex and dCap from soilCapacityDeriv at setup.
+  ! Keep the same order and derivative requests in the two layers.
+  subroutine evaporation_diff(work,wantStates,parIndex,dCap,inputs)
+    type(fuse_work), intent(inout) :: work
+    logical(lgt), intent(in) :: wantStates
+    integer(i4b), optional, intent(in) :: parIndex(nParSoil)
+    real(wp), optional, intent(in) :: dCap(:,:)
+    type(soilInputPartials), optional, intent(inout) :: inputs
+    if(present(parIndex).neqv.present(dCap)) error stop 'evaporation: incomplete parameter setup'
+    if(present(dCap))then
+      if(size(dCap,2)/=nSoilCap) error stop 'evaporation: capacity dimension'
+      call evap_upper_diff(work,wantStates,dCap(:,iMaxTens1),inputs, &
+                           dCap(:,iMaxTens1A),dCap(:,iMaxTens1B),parIndex(iRtFrac1))
+      call evap_lower_diff(work,wantStates,.true.,dCap(:,iMaxTens2),parIndex(iRtFrac1),inputs)
+    else
+      call evap_upper_diff(work,wantStates,inputs=inputs)
+      call evap_lower_diff(work,wantStates,inputs=inputs)
+    endif
+  end subroutine evaporation_diff
 
   SUBROUTINE MOD_DERIVS_DIFF(fuseStruct, g_x, J_g, par, inputs)
   ! ---------------------------------------------------------------------------------------
@@ -51,12 +72,11 @@ contains
 
   ! The single-layer flux routines write only their active state columns.
   if(comp_dflux)then
-    fuseStruct%adj%df_dS%EVAP_1=0._wp
     fuseStruct%adj%df_dS%QPERC_12=0._wp
     fuseStruct%adj%df_dS%QBASE_2=0._wp
   endif
   if(present(par))then
-    call computeFluxes(par%parIndex,par%dCap_dPar(:,iMaxTens1),par%dQbsat_dPar)
+    call computeFluxes(par%parIndex,par%dCap_dPar,par%dQbsat_dPar)
   else
     call computeFluxes()
   endif
@@ -65,14 +85,13 @@ contains
   contains
 
     ! Forward absent arguments so every request uses the same flux sequence.
-    subroutine computeFluxes(parIndex,dMaxTens1_dPar,dQbsat_dPar)
+    subroutine computeFluxes(parIndex,dCap,dQbsat_dPar)
       integer(i4b), optional, intent(in) :: parIndex(nParSoil)
-      real(wp), optional, intent(in) :: dMaxTens1_dPar(:), dQbsat_dPar(:)
+      real(wp), optional, intent(in) :: dCap(:,:), dQbsat_dPar(:)
 
       call qsatexcess_diff(fuseStruct,comp_dflux,parIndex)
       if(present(inputs)) inputs%dQsurf(iEffPpt)=fuseStruct%step%flux%SATAREA
-      call evap_upper_diff(fuseStruct,comp_dflux,dMaxTens1_dPar,inputs)
-      call evap_lower_diff(fuseStruct,comp_dflux,present(parIndex))
+      call evaporation_diff(fuseStruct,comp_dflux,parIndex,dCap,inputs)
       call qinterflow_diff(fuseStruct,comp_dflux)
       call qpercolate_diff(fuseStruct,comp_dflux,parIndex)
       call q_baseflow_diff(fuseStruct,comp_dflux,parIndex,dQbsat_dPar)

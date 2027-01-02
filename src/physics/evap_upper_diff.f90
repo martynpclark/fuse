@@ -1,162 +1,143 @@
 module EVAP_UPPER_DIFF_module
-
+  use nrtype, only: wp,i4b,lgt
+  use work_types, only: fuse_work
+  use model_defn, only: SMODL,CSTATE,NSTATE
+  use model_defnames
+  use soil_partials_module, only: soilInputPartials,iPet
+  use smoothers, only: smooth_fraction,evap_eps
   implicit none
-
   private
   public :: EVAP_UPPER_DIFF
 
 contains
 
-  SUBROUTINE EVAP_UPPER_DIFF(fuseStruct, want_dflux, dMaxTens1_dPar, inputs)
-  ! -------------------------------------------------------------------------------------------------
-  ! Creator:
-  ! --------
-  ! Martyn Clark, 2007
-  ! Modified by Martyn Clark to create a differentiable model, 12/25
-  ! -------------------------------------------------------------------------------------------------
-  ! Purpose:
-  ! --------
-  ! Computes evaporation from the upper soil layer
-  ! -------------------------------------------------------------------------------------------------
-  USE nrtype                                            ! variable types, etc.
-  USE work_types, only: fuse_work                       ! fuse work type
-  USE model_defn                                        ! model definition structure
-  USE model_defnames                                    ! model definition names
-  use soil_partials_module, only: soilInputPartials, iPet
-  use smoothers, only : smooth_fraction, evap_eps      ! normalized KK fraction and radicand
-  IMPLICIT NONE
-  ! input-output
-  type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
-  logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
-  ! Supplying the tension-capacity partials from soilParDeriv requests parameter derivatives.
-  real(wp), intent(in), optional :: dMaxTens1_dPar(:)
-  type(soilInputPartials), intent(inout), optional :: inputs
-  ! local variables
-  logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
-  integer(i4b)                           :: iState      ! state index
-  real(wp)                               :: phi         ! smoothed fraction of total tension storage [0,1]
-  real(wp)                               :: phi_1a      ! smoothed fraction of primary tension storage [0,1]
-  real(wp)                               :: phi_1b      ! smoothed fraction of secondary tension storage [0,1]
-  real(wp)                               :: maxRate     ! maximum forcing
-  real(wp)                               :: maxRate_1a  ! maximum forcing for the primary tension tank
-  real(wp)                               :: maxRate_1b  ! maximum forcing for the secondary tension tank
-  real(wp)                               :: dphi_dz     ! derivative w.r.t. dimensionless storage
-  real(wp)                               :: dphi_dx     ! derivative w.r.t. storage
-  real(wp)                               :: chiTens, devap_dMaxTens1
-  real(wp)                               :: devap_dx    ! derivative in evaporation w.r.t. storage
-  ! -------------------------------------------------------------------------------------------------
-  ! associate variables with elements of data structure
-  associate(&
-   TSTATE => fuseStruct%step%state1       , &  ! trial state variables (end of step)
-   MFORCE => fuseStruct%step%force        , &  ! model forcing data
-   M_FLUX => fuseStruct%step%flux         , &  ! fluxes
-   dfx_dS => fuseStruct%adj%df_dS         , &  ! deriv in fluxes w.r.t. states
-   MPARAM => fuseStruct%par%param_adjust  , &  ! adjustable model parameters
-   DPARAM => fuseStruct%par%param_derive    &  ! derived model parameters
-   ) ! (associate)
-  ! -------------------------------------------------------------------------------------------------
+  ! Martyn Clark, 2007. Differentiable upper-layer evaporation.
+  ! Keep the single-capacity interface for one-store callers. Supply both
+  ! split capacity gradients for tension2_1 and the RTFRAC1 column for roots.
+  subroutine evap_upper_diff(fuseStruct,want_dflux,dMaxTens1_dPar,inputs,dCapA,dCapB,rootCol)
+    type(fuse_work), intent(inout) :: fuseStruct
+    logical(lgt), optional, intent(in) :: want_dflux
+    real(wp), optional, intent(in) :: dMaxTens1_dPar(:),dCapA(:),dCapB(:)
+    type(soilInputPartials), optional, intent(inout) :: inputs
+    integer(i4b), optional, intent(in) :: rootCol
+    integer(i4b) :: j,id,np
+    logical :: states,split,roots
+    real(wp) :: pet,weightA,weightB,rateA,rateB,zA,zB,phiA,phiB,slopeA,slopeB,capA,dA,dB
 
-  ! check the need to compute flux derivatives
-  comp_dflux = .false.; if(present(want_dflux)) comp_dflux = want_dflux
-
-  if(present(dMaxTens1_dPar))then
-    if(SMODL%iARCH1/=iopt_onestate_1 .or. SMODL%iESOIL/=iopt_sequential) &
-      error stop "evap_upper: parameter partials require onestate_1 and sequential"
-    if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "evap_upper: missing parameter workspace"
-    if(size(dMaxTens1_dPar)/=size(fuseStruct%adj%df_dPar)) error stop "evap_upper: parameter size mismatch"
-  endif
-
-  ! ---------------------------------------------------------------------------------------
-  SELECT CASE(SMODL%iARCH1)  ! upper layer architecture
-
-   ! --------------------------------------------------------------------------------------
-   CASE(iopt_tension2_1) ! tension storage sub-divided into recharge and excess
-   ! --------------------------------------------------------------------------------------
- 
-    ! calculate the smoothed fraction of tension storage (NOTE: use WATR_1)
-    call smooth_fraction(TSTATE%TENS_1A/DPARAM%MAXTENS_1A, evap_eps, phi_1a, dphi_dz)
-    call smooth_fraction(TSTATE%TENS_1B/DPARAM%MAXTENS_1B, evap_eps, phi_1b, dphi_dz)
-    
-    ! calculate the maximum evap rate for the storage
-    SELECT CASE(SMODL%iESOIL)
-     CASE(iopt_sequential)
-      maxrate_1a = MFORCE%PET
-      maxrate_1b = MFORCE%PET - MFORCE%PET*phi_1a
-     CASE(iopt_rootweight)
-      maxrate_1a = MFORCE%PET * MPARAM%RTFRAC1
-      maxrate_1b = MFORCE%PET * DPARAM%RTFRAC2
-     CASE DEFAULT; stop "evap_upper: SMODL%iESOIL must be either iopt_sequential or iopt_rootweight"
-    END SELECT
-
-    ! ----- compute flux ----------------------------------------------------------------  
-    M_FLUX%EVAP_1A = maxrate_1a*phi_1a
-    M_FLUX%EVAP_1B = maxrate_1b*phi_1b
-    M_FLUX%EVAP_1  = M_FLUX%EVAP_1A + M_FLUX%EVAP_1B
-
-    ! ----- compute derivatives ---------------------------------------------------------------------
-    if(comp_dflux) stop "evap_upper: derivatives for iopt_tension2_1 not implemented yet"
-
-   ! --------------------------------------------------------------------------------------
-   CASE(iopt_tension1_1,iopt_onestate_1)   ! single tension store or single state
-   ! --------------------------------------------------------------------------------------
- 
-    ! zero fluxes not used
-    M_FLUX%EVAP_1A = 0._wp
-    M_FLUX%EVAP_1B = 0._wp
-
-    select case(SMODL%iARCH1)
-     case(iopt_tension1_1)
-      call smooth_fraction(TSTATE%TENS_1/DPARAM%MAXTENS_1, evap_eps, phi, dphi_dz)
-     case(iopt_onestate_1) ! NOTE: use WATR_1
-      chiTens = TSTATE%WATR_1/DPARAM%MAXTENS_1
-      call smooth_fraction(chiTens, evap_eps, phi, dphi_dz)
-    end select ! no need for default because checked above
-
-    ! calculate the maximum evap rate for the upper layer
-    SELECT CASE(SMODL%iESOIL)
-     CASE(iopt_sequential); maxRate = MFORCE%PET
-     CASE(iopt_rootweight); maxRate = MFORCE%PET*MPARAM%RTFRAC1
-     CASE DEFAULT; stop "evap_upper: SMODL%iESOIL must be either iopt_sequential or iopt_rootweight"
-    END SELECT  ! (evaporation schemes)
-
-    ! ----- compute flux ----------------------------------------------------------------
-    ! The PET partial is the fraction itself, including at zero PET.
-    if(present(inputs)) inputs%dEvap(iPet)=phi
-
-    M_FLUX%EVAP_1  = maxRate*phi
-
-    ! ----- compute derivatives ---------------------------------------------------------
-    if(present(dMaxTens1_dPar))then
-      ! Hold WATR_1 and PET fixed. MAXTENS_1 depends on MAXWATR_1 and FRACTEN.
-      devap_dMaxTens1 = -maxRate*dphi_dz*chiTens/DPARAM%MAXTENS_1
-      fuseStruct%adj%df_dPar(:)%EVAP_1 = devap_dMaxTens1*dMaxTens1_dPar
-      fuseStruct%adj%df_dPar(:)%EVAP_1A = 0._wp
-      fuseStruct%adj%df_dPar(:)%EVAP_1B = 0._wp
+    states=.false.
+    if(present(want_dflux)) states=want_dflux
+    split=SMODL%iARCH1==iopt_tension2_1
+    roots=SMODL%iESOIL==iopt_rootweight
+    if(.not.roots.and.SMODL%iESOIL/=iopt_sequential) error stop 'evap_upper: unknown evaporation option'
+    if(states)then
+      if(.not.allocated(fuseStruct%adj%df_dS)) error stop 'evap_upper: missing state workspace'
+      if(size(fuseStruct%adj%df_dS)/=NSTATE) error stop 'evap_upper: state dimension'
     endif
+    if(present(dMaxTens1_dPar))then
+      if(.not.allocated(fuseStruct%adj%df_dPar)) error stop 'evap_upper: missing parameter workspace'
+      np=size(fuseStruct%adj%df_dPar)
+      if(size(dMaxTens1_dPar)/=np) error stop 'evap_upper: parameter dimension'
+      if(split)then
+        if(.not.present(dCapA).or..not.present(dCapB)) error stop 'evap_upper: missing split capacities'
+        if(size(dCapA)/=np.or.size(dCapB)/=np) error stop 'evap_upper: split dimensions'
+      endif
+      if(roots)then
+        if(.not.present(rootCol)) error stop 'evap_upper: missing RTFRAC1'
+        if(rootCol<1.or.rootCol>np) error stop 'evap_upper: RTFRAC1 column'
+      endif
+    endif
+    associate(s=>fuseStruct%step%state1,q=>fuseStruct%step%flux,c=>fuseStruct%par%param_derive)
+      pet=fuseStruct%step%force%PET
+      weightA=1._wp
+      if(roots) weightA=fuseStruct%par%param_adjust%RTFRAC1
+      rateA=pet*weightA
+      ! Use total water in a single store. Clipping before smooth_fraction
+      ! would introduce a spurious kink at field capacity.
+      select case(SMODL%iARCH1)
+      case(iopt_onestate_1)
+        id=iopt_WATR_1
+        capA=c%MAXTENS_1
+        zA=s%WATR_1/capA
+      case(iopt_tension1_1)
+        id=iopt_TENS_1
+        capA=c%MAXTENS_1
+        zA=s%TENS_1/capA
+      case(iopt_tension2_1)
+        id=iopt_TENS1A
+        capA=c%MAXTENS_1A
+        zA=s%TENS_1A/capA
+      case default
+        error stop 'evap_upper: unknown upper architecture'
+      end select
+      call smooth_fraction(zA,evap_eps,phiA,slopeA)
+      dA=rateA*(slopeA/capA)
+      q%EVAP_1A=0._wp
+      q%EVAP_1B=0._wp
+      q%EVAP_1=rateA*phiA
+      if(present(inputs))then
+        inputs%dEvap=0._wp
+        inputs%dEvap1A=0._wp
+        inputs%dEvap1B=0._wp
+        inputs%dEvap(iPet)=weightA*phiA
+      endif
+      if(split)then
+        q%EVAP_1A=q%EVAP_1
+        zB=s%TENS_1B/c%MAXTENS_1B
+        call smooth_fraction(zB,evap_eps,phiB,slopeB)
+        if(roots)then
+          weightB=c%RTFRAC2
+          rateB=pet*weightB
+        else
+          weightB=1._wp-phiA
+          rateB=pet-q%EVAP_1A
+        endif
+        dB=rateB*(slopeB/c%MAXTENS_1B)
+        q%EVAP_1B=rateB*phiB
+        q%EVAP_1=q%EVAP_1A+q%EVAP_1B
+        if(present(inputs))then
+          inputs%dEvap1A=inputs%dEvap
+          inputs%dEvap1B(iPet)=weightB*phiB
+          inputs%dEvap=inputs%dEvap1A+inputs%dEvap1B
+        endif
+      endif
 
-    if(comp_dflux)then
-     
-     ! Chain the dimensionless derivative to physical storage.
-     dphi_dx = dphi_dz/DPARAM%MAXTENS_1
-
-     ! Differentiate the evaporation flux at fixed maximum rate.
-     devap_dx = maxRate*dphi_dx
-    
-     ! populate derivative vector 
-     do iState=1,nState
-      select case(cState(iState)%iSNAME)
-       case (iopt_TENS_1); dfx_dS(iState)%EVAP_1 = devap_dx ! exists if one tension tank
-       case (iopt_WATR_1); dfx_dS(iState)%EVAP_1 = devap_dx ! exists if one state in the upper layer
-      end select  ! no default needed
-     end do ! looping through states
-
-    endif  ! if computing derivatives
-
-   CASE DEFAULT; stop "evap_upper: SMODL%iARCH1 must be iopt_tension2_1, iopt_tension1_1, or iopt_onestate_1"
-  END SELECT  ! (upper-layer architecture)
-
-
-  end associate  ! end association with variables in the data structures
-  END SUBROUTINE EVAP_UPPER_DIFF
-
+      ! Sequential demand in B inherits the negative of the A derivative.
+      if(states)then
+        associate(ds=>fuseStruct%adj%df_dS)
+          ds%EVAP_1A=0._wp
+          ds%EVAP_1B=0._wp
+          ds%EVAP_1=0._wp
+          do j=1,NSTATE
+            if(CSTATE(j)%iSNAME==id) ds(j)%EVAP_1=dA
+            if(split.and.CSTATE(j)%iSNAME==iopt_TENS1B) ds(j)%EVAP_1B=dB
+          enddo
+          if(split)then
+            ds%EVAP_1A=ds%EVAP_1
+            if(.not.roots) ds%EVAP_1B=ds%EVAP_1B-phiB*ds%EVAP_1A
+            ds%EVAP_1=ds%EVAP_1A+ds%EVAP_1B
+          endif
+        end associate
+      endif
+      if(present(dMaxTens1_dPar))then
+        associate(dp=>fuseStruct%adj%df_dPar)
+          dp%EVAP_1A=0._wp
+          dp%EVAP_1B=0._wp
+          if(split)then
+            dp%EVAP_1A=-dA*zA*dCapA
+            dp%EVAP_1B=-dB*zB*dCapB
+            if(roots)then
+              dp(rootCol)%EVAP_1A=pet*phiA
+              dp(rootCol)%EVAP_1B=-pet*phiB
+            else
+              dp%EVAP_1B=dp%EVAP_1B-phiB*dp%EVAP_1A
+            endif
+            dp%EVAP_1=dp%EVAP_1A+dp%EVAP_1B
+          else
+            dp%EVAP_1=-rateA*slopeA*zA/capA*dMaxTens1_dPar
+            if(roots) dp(rootCol)%EVAP_1=pet*phiA
+          endif
+        end associate
+      endif
+    end associate
+  end subroutine evap_upper_diff
 end module EVAP_UPPER_DIFF_module

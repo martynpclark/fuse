@@ -22,6 +22,7 @@ module soil_partials_module
   ! Two independent forcing columns. All other soil fluxes have zero input partials.
   type soilInputPartials
     real(wp) :: dQsurf(2)=0._wp, dOflow(2)=0._wp, dEvap(2)=0._wp
+    real(wp) :: dEvap1A(2)=0._wp, dEvap1B(2)=0._wp, dEvap2(2)=0._wp ! dEvap is total upper
     real(wp), allocatable :: dG(:,:) ! active states by independent inputs
     real(wp) :: dRunoff(2)=0._wp
   end type
