@@ -72,7 +72,6 @@ contains
 
   ! The single-layer flux routines write only their active state columns.
   if(comp_dflux)then
-    fuseStruct%adj%df_dS%QPERC_12=0._wp
     fuseStruct%adj%df_dS%QBASE_2=0._wp
   endif
   if(present(par))then
@@ -92,7 +91,7 @@ contains
       call qsatexcess_diff(fuseStruct,comp_dflux,parIndex,inputs)
       call evaporation_diff(fuseStruct,comp_dflux,parIndex,dCap,inputs)
       call qinterflow_diff(fuseStruct,comp_dflux)
-      call qpercolate_diff(fuseStruct,comp_dflux,parIndex)
+      call qpercolate_diff(fuseStruct,comp_dflux,parIndex,dCap,dQbsat_dPar)
       call q_baseflow_diff(fuseStruct,comp_dflux,parIndex,dQbsat_dPar)
       call q_misscell_diff(fuseStruct,comp_dflux,parIndex,inputs)
       if(present(parIndex))then
