@@ -90,13 +90,12 @@ contains
 
       call qsatexcess_diff(fuseStruct,comp_dflux,parIndex,inputs)
       call evaporation_diff(fuseStruct,comp_dflux,parIndex,dCap,inputs)
-      call qinterflow_diff(fuseStruct,comp_dflux)
+      call qinterflow_diff(fuseStruct,comp_dflux,parIndex,dCap)
       call qpercolate_diff(fuseStruct,comp_dflux,parIndex,dCap,dQbsat_dPar)
       call q_baseflow_diff(fuseStruct,comp_dflux,parIndex,dQbsat_dPar)
       call q_misscell_diff(fuseStruct,comp_dflux,parIndex,inputs)
       if(present(parIndex))then
         ! Leave the snow-derived EFF_PPT sensitivities intact.
-        fuseStruct%adj%df_dPar%QINTF_1=0._wp
         fuseStruct%adj%df_dPar%QBASE_2A=0._wp
         fuseStruct%adj%df_dPar%QBASE_2B=0._wp
       endif

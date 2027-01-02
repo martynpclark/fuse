@@ -94,6 +94,8 @@ fuse_add_unit_test(soil_runoff_unit test/regression/weibull_reference.f90)
 set_tests_properties(soil_runoff_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_runoff_unit PASS")
 fuse_add_unit_test(soil_percolation_unit)
 set_tests_properties(soil_percolation_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_percolation_unit PASS")
+fuse_add_unit_test(soil_interflow_unit)
+set_tests_properties(soil_interflow_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_interflow_unit PASS")
 fuse_add_unit_test(state_jacobian_unit)
 set_tests_properties(state_jacobian_unit PROPERTIES PASS_REGULAR_EXPRESSION "state_jacobian_unit PASS")
 
