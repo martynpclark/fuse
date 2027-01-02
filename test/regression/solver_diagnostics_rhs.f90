@@ -2,6 +2,7 @@
 ! Deliberately inexact Jacobians let us exercise backtracking and exhaustion
 ! deterministically, independently of the hydrological constitutive equations.
 module MOD_DERIVS_DIFF_module
+  use soil_partials_module, only: soilParPartials, soilInputPartials
   use nrtype, only: wp
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
   use work_types, only: fuse_work
@@ -12,10 +13,12 @@ module MOD_DERIVS_DIFF_module
 
 contains
 
-  subroutine MOD_DERIVS_DIFF(fuseStruct, g_x, J_g)
+  subroutine MOD_DERIVS_DIFF(fuseStruct, g_x, J_g, par, inputs)
     type(fuse_work), intent(inout) :: fuseStruct
     real(wp), intent(out) :: g_x(:)
     real(wp), optional, intent(out) :: J_g(:,:)
+    type(soilParPartials), optional, intent(inout) :: par
+    type(soilInputPartials), optional, intent(out) :: inputs
 
     real(wp) :: u,l,d,du,dl,v(3)
 

@@ -7,7 +7,7 @@ module EVAP_UPPER_DIFF_module
 
 contains
 
-  SUBROUTINE EVAP_UPPER_DIFF(fuseStruct, want_dflux, dMaxTens1_dPar)
+  SUBROUTINE EVAP_UPPER_DIFF(fuseStruct, want_dflux, dMaxTens1_dPar, inputs)
   ! -------------------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -22,6 +22,7 @@ contains
   USE work_types, only: fuse_work                       ! fuse work type
   USE model_defn                                        ! model definition structure
   USE model_defnames                                    ! model definition names
+  use soil_partials_module, only: soilInputPartials, iPet
   use smoothers, only : smooth_fraction, evap_eps      ! normalized KK fraction and radicand
   IMPLICIT NONE
   ! input-output
@@ -29,6 +30,7 @@ contains
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
   ! Supplying the tension-capacity partials from soilParDeriv requests parameter derivatives.
   real(wp), intent(in), optional :: dMaxTens1_dPar(:)
+  type(soilInputPartials), intent(inout), optional :: inputs
   ! local variables
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   integer(i4b)                           :: iState      ! state index
@@ -118,7 +120,10 @@ contains
     END SELECT  ! (evaporation schemes)
 
     ! ----- compute flux ----------------------------------------------------------------
-    M_FLUX%EVAP_1  = maxRate*phi 
+    ! The PET partial is the fraction itself, including at zero PET.
+    if(present(inputs)) inputs%dEvap(iPet)=phi
+
+    M_FLUX%EVAP_1  = maxRate*phi
 
     ! ----- compute derivatives ---------------------------------------------------------
     if(present(dMaxTens1_dPar))then

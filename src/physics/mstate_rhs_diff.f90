@@ -9,7 +9,7 @@ module MSTATE_RHS_DIFF_module
 
 contains
 
-  SUBROUTINE MSTATE_RHS_DIFF(fuseStruct, g_x, J_g)
+  SUBROUTINE MSTATE_RHS_DIFF(fuseStruct, g_x, J_g, par, inputs)
   ! ---------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -20,6 +20,7 @@ contains
   ! --------
   ! Computes time derivatives of all states for all model combinations
   ! ---------------------------------------------------------------------------------------
+  use soil_partials_module, only: soilParPartials, soilInputPartials, iEffPpt
   USE nrtype                              ! variable types, etc.
   USE work_types, only: fuse_work         ! fuse work data type
   USE model_defn                          ! model definition structure
@@ -30,6 +31,8 @@ contains
   ! output
   real(wp)       , intent(out)              :: g_x(:)      ! dx/dt=g(x)
   real(wp)       , intent(out)  , optional  :: J_g(:,:)    ! flux Jacobian matrix
+  type(soilParPartials), optional, intent(inout) :: par
+  type(soilInputPartials), optional, intent(inout) :: inputs
   ! internal
   integer(i4b)                             :: iState
   logical(lgt)                              :: comp_dflux  ! flag to compute flux derivatives
@@ -108,6 +111,38 @@ contains
   ! ---------------------------------------------------------------------------------------
 
   ! ---------------------------------------------------------------------------------------
+  ! Assemble the same signed balances for soil parameters and independent inputs.
+  ! Combine QSURF and OFLOW_1 before subtracting evaporation and percolation.
+  if(present(par))then
+    associate(df=>fuseStruct%adj%df_dPar)
+      par%dRunoff_dPar = (df%QSURF + df%OFLOW_1) + df%QBASE_2
+      do iState=1,nState
+        select case(cState(iState)%iSNAME)
+          case(iopt_WATR_1)
+            par%dG_dPar(iState,:) = -(df%QSURF + df%OFLOW_1) - df%EVAP_1 - df%QPERC_12
+          case(iopt_WATR_2)
+            par%dG_dPar(iState,:) = df%QPERC_12 - df%QBASE_2
+          case default
+            error stop 'mstate_rhs: unexpected parameter Jacobian row'
+        end select
+      enddo
+    end associate
+  endif
+  if(present(inputs))then
+    inputs%dRunoff=inputs%dQsurf+inputs%dOflow
+    do iState=1,nState
+      select case(cState(iState)%iSNAME)
+        case(iopt_WATR_1)
+          inputs%dG(iState,:)=-inputs%dEvap
+          inputs%dG(iState,iEffPpt)=1._wp-inputs%dRunoff(iEffPpt)
+        case(iopt_WATR_2)
+          inputs%dG(iState,:)=0._wp
+        case default
+          error stop 'mstate_rhs: unexpected input Jacobian row'
+      end select
+    enddo
+  endif
+
   ! (3) FINALIZE
   ! ---------------------------------------------------------------------------------------
 

@@ -7,7 +7,7 @@ module Q_MISSCELL_DIFF_module
 
 contains
 
-  SUBROUTINE Q_MISSCELL_DIFF(fuseStruct, want_dflux)
+  SUBROUTINE Q_MISSCELL_DIFF(fuseStruct, want_dflux, parIndex, inputs)
   ! ---------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -27,11 +27,15 @@ contains
   USE work_types, only: fuse_work                       ! fuse work type
   USE model_defn                                        ! model definition structure
   USE model_defnames
+  use par_derive_module, only: nParSoil, iMaxWatr1
+  use soil_partials_module, only: soilInputPartials, iEffPpt
   USE smoothers, only: smoother, smoothstep5_w, smoothstep5_dwds
   IMPLICIT NONE
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
+  integer(i4b), intent(in), optional :: parIndex(nParSoil)
+  type(soilInputPartials), intent(inout), optional :: inputs
   ! internal
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   REAL(WP), PARAMETER                    :: PSMOOTH=0.05_WP ! smoothing parameter
@@ -79,12 +83,34 @@ contains
     ! VIC already directs all precipitation to surface runoff at capacity.
     M_FLUX%OFLOW_1 = 0._wp
     if(comp_dflux) fuseStruct%adj%df_dS(:)%OFLOW_1 = 0._wp
+    if(present(parIndex))then
+      ! Clear the inactive transfers as well as the VIC overflow row.
+      associate(df=>fuseStruct%adj%df_dPar)
+        df%RCHR2EXCS=0._wp
+        df%TENS2FREE_1=0._wp
+        df%TENS2FREE_2=0._wp
+        df%OFLOW_1=0._wp
+        df%OFLOW_2=0._wp
+        df%OFLOW_2A=0._wp
+        df%OFLOW_2B=0._wp
+      end associate
+    endif
     if(SMODL%iQSURF /= iopt_arno_x_vic)then
       delta = PSMOOTH*MPARAM%MAXWATR_1
       W_FUNC = smoothstep5_w(TSTATE%WATR_1,MPARAM%MAXWATR_1,delta)
       M_FLUX%OFLOW_1 = W_FUNC * (M_FLUX%EFF_PPT - M_FLUX%QSURF)
+      if(present(inputs)) inputs%dOflow(iEffPpt)=W_FUNC*(1._wp-M_FLUX%SATAREA)
+      if(comp_dflux.or.present(parIndex)) dW_dS = smoothstep5_dwds(TSTATE%WATR_1,MPARAM%MAXWATR_1,delta)
+      if(present(parIndex))then
+        ! At fixed WATR_1 both the onset and width move with MAXWATR_1.
+        ! The inflow term includes all QSURF columns, including groundwater parameters.
+        associate(df=>fuseStruct%adj%df_dPar, ic=>parIndex(iMaxWatr1))
+          df%OFLOW_1 = -W_FUNC*df%QSURF
+          df(ic)%OFLOW_1 = df(ic)%OFLOW_1 - (TSTATE%WATR_1/MPARAM%MAXWATR_1)*dW_dS * &
+                            (M_FLUX%EFF_PPT-M_FLUX%QSURF)
+        end associate
+      endif
       if(comp_dflux)then
-        dW_dS = smoothstep5_dwds(TSTATE%WATR_1,MPARAM%MAXWATR_1,delta)
         ! QSURF can depend on either layer. Only WATR_1 controls the overflow fraction.
         associate(df_dS => fuseStruct%adj%df_dS)
           df_dS(:)%OFLOW_1 = -W_FUNC * df_dS(:)%QSURF
