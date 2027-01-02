@@ -1,132 +1,155 @@
 module Q_BASEFLOW_DIFF_module
-
+  use nrtype, only: wp,i4b,lgt
+  use work_types, only: fuse_work
+  use model_defn, only: SMODL,CSTATE,NSTATE
+  use model_defnames
+  use par_derive_module, only: nParSoil,iQbPowr,iMaxWatr2,iBaseRte,iQbPrms,iQbRate2A,iQbRate2B
+  use smoothers, only: smooth_power,power_eps
   implicit none
-
   private
   public :: Q_BASEFLOW_DIFF
 
 contains
 
+  ! Martyn Clark, 2007. Groundwater drainage at fixed primitive storage.
+  ! Supply the map and reference-rate gradient from soilReferenceDeriv.
+  ! Only unlimpow_2 uses QBSAT in the instantaneous discharge equation.
+  subroutine q_baseflow_diff(fuseStruct,want_dflux,parIndex,dQbsat_dPar)
+    type(fuse_work), intent(inout) :: fuseStruct
+    logical(lgt), optional, intent(in) :: want_dflux
+    integer(i4b), optional, intent(in) :: parIndex(nParSoil)
+    real(wp), optional, intent(in) :: dQbsat_dPar(:)
+    logical :: states,params
+    integer(i4b) :: j,ip,iw
+    real(wp) :: phi,dphi_dx,dphi_dp,dqb_dw,chi
 
-  SUBROUTINE Q_BASEFLOW_DIFF(fuseStruct, want_dflux, parIndex, dQbsat_dPar)
-  ! ---------------------------------------------------------------------------------------
-  ! Creator:
-  ! --------
-  ! Martyn Clark, 2007
-  ! Modified by Martyn Clark to create a differentiable model, 12/25
-  ! ---------------------------------------------------------------------------------------
-  ! Purpose:
-  ! --------
-  ! Computes the baseflow from the lower soil layer
-  ! ---------------------------------------------------------------------------------------
-  USE nrtype                                            ! variable types, etc.
-  USE work_types, only: fuse_work                       ! fuse work type
-  USE model_defn                                        ! model definition structure
-  use par_derive_module, only: nParSoil, iQbPowr, iMaxWatr2
-  use smoothers, only: smooth_power, power_eps
-  USE model_defnames
-  IMPLICIT NONE
-  ! input-output
-  type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
-  logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
-  ! Supply both outputs of soilParDeriv to request fixed-storage parameter partials.
-  integer(i4b), intent(in), optional :: parIndex(nParSoil)
-  real(wp), intent(in), optional :: dQbsat_dPar(:)
-  ! derivatives
-  logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
-  integer(i4b)                           :: iState      ! state index
-  real(wp)                               :: phi, dphi_dx, dphi_dp
-  real(wp)                               :: dqb_dw      ! derivative in baseflow flux w.r.t. water store
-  ! -------------------------------------------------------------------------------------------------
-  ! associate variables with elements of data structure
-  associate(&
-   TSTATE => fuseStruct%step%state1       , &  ! trial state variables (end of step)
-   M_FLUX => fuseStruct%step%flux         , &  ! fluxes
-   dfx_dS => fuseStruct%adj%df_dS         , &  ! deriv in fluxes w.r.t. states
-   MPARAM => fuseStruct%par%param_adjust  , &  ! adjustable model parameters
-   DPARAM => fuseStruct%par%param_derive    &  ! derived model parameters
-   ) ! (associate)
-
-  ! check the need to compute flux derivatives
-  comp_dflux = .false.; if(present(want_dflux)) comp_dflux = want_dflux
-
-  ! ---------------------------------------------------------------------------------------
-  if(present(parIndex).neqv.present(dQbsat_dPar)) error stop "q_baseflow: incomplete parameter request"
-  if(present(parIndex))then
-    if(SMODL%iARCH2/=iopt_unlimpow_2) error stop "q_baseflow: parameter partials require unlimpow_2"
-    if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "q_baseflow: missing parameter workspace"
-    if(size(dQbsat_dPar)/=size(fuseStruct%adj%df_dPar)) error stop "q_baseflow: parameter size mismatch"
-    if(min(parIndex(iQbPowr),parIndex(iMaxWatr2))<1 .or. &
-       maxval(parIndex)>size(dQbsat_dPar)) error stop "q_baseflow: invalid soil map"
-  endif
-
-  SELECT CASE(SMODL%iARCH2)
-   
-   ! --------------------------------------------------------------------------------------
-   CASE(iopt_tens2pll_2) ! tension reservoir plus two parallel tanks
-    M_FLUX%QBASE_2A = MPARAM%QBRATE_2A * TSTATE%FREE_2A    ! qbrate_2a is a fraction (T-1)
-    M_FLUX%QBASE_2B = MPARAM%QBRATE_2B * TSTATE%FREE_2B    ! qbrate_2b is a fraction (T-1)
-    M_FLUX%QBASE_2  = M_FLUX%QBASE_2A + M_FLUX%QBASE_2B    ! total baseflow
-    if(comp_dflux) stop "q_baseflow: derivative not implemented yet for iopt_tens2pll_2"
-
-   ! --------------------------------------------------------------------------------------
-   CASE(iopt_unlimfrc_2) ! baseflow resvr of unlimited size (0-HUGE), frac rate
-    M_FLUX%QBASE_2  = MPARAM%QB_PRMS * TSTATE%WATR_2       ! qb_prms is a fraction (T-1)
-    if(comp_dflux) stop "q_baseflow: derivative not implemented yet for iopt_unlimfrc_2"
-   
-   ! --------------------------------------------------------------------------------------
-   CASE(iopt_unlimpow_2) ! baseflow resvr of unlimited size (0-HUGE), power recession
-
-    associate(qbsat=>DPARAM%QBSAT, w=>TSTATE%WATR_2, ws=>MPARAM%MAXWATR_2, p=>MPARAM%QB_POWR)
- 
-    ! ----- compute flux ------------------------------------------------------------------
-    if(present(parIndex))then
-      call smooth_power(w/ws, p, power_eps, phi, dphi_dx, dphi_dp)
-      ! Start with the reference-rate contribution in every column. Add the
-      ! explicit exponent and storage-ratio terms at fixed physical storage.
-      associate(df => fuseStruct%adj%df_dPar, ip => parIndex(iQbPowr), iw => parIndex(iMaxWatr2))
-        df(:)%QBASE_2 = phi*dQbsat_dPar
-        df(ip)%QBASE_2 = df(ip)%QBASE_2 + qbsat*dphi_dp
-        df(iw)%QBASE_2 = df(iw)%QBASE_2 - qbsat*dphi_dx*(w/ws)/ws
+    states=.false.
+    if(present(want_dflux)) states=want_dflux
+    params=present(parIndex)
+    if(states)then
+      if(.not.allocated(fuseStruct%adj%df_dS)) error stop 'q_baseflow: missing state workspace'
+      if(size(fuseStruct%adj%df_dS)/=NSTATE) error stop 'q_baseflow: state dimension'
+      associate(ds=>fuseStruct%adj%df_dS)
+        ds%QBASE_2=0._wp
+        ds%QBASE_2A=0._wp
+        ds%QBASE_2B=0._wp
       end associate
-    else
-      call smooth_power(w/ws, p, power_eps, phi, dphi_dx)
     endif
-    M_FLUX%QBASE_2 = qbsat*phi
-    if(comp_dflux) dqb_dw = qbsat*dphi_dx/ws
+    if(params.neqv.present(dQbsat_dPar)) error stop 'q_baseflow: incomplete parameter request'
+    if(params)then
+      if(.not.allocated(fuseStruct%adj%df_dPar)) error stop 'q_baseflow: missing parameter workspace'
+      if(size(dQbsat_dPar)/=size(fuseStruct%adj%df_dPar)) error stop 'q_baseflow: parameter size mismatch'
+      if(minval(parIndex)<0.or.maxval(parIndex)>size(dQbsat_dPar)) error stop 'q_baseflow: invalid soil map'
+      ip=parIndex(iQbPowr)
+      iw=parIndex(iMaxWatr2)
+      select case(SMODL%iARCH2)
+      case(iopt_tens2pll_2)
+        if(min(parIndex(iQbRate2A),parIndex(iQbRate2B))<1) error stop 'q_baseflow: missing parallel rates'
+      case(iopt_unlimfrc_2)
+        if(parIndex(iQbPrms)<1) error stop 'q_baseflow: missing QB_PRMS'
+      case(iopt_unlimpow_2,iopt_fixedsiz_2)
+        if(min(ip,iw,parIndex(iBaseRte))<1) error stop 'q_baseflow: missing power parameters'
+      case default
+        error stop 'q_baseflow: unsupported parameter derivatives'
+      end select
+      associate(dp=>fuseStruct%adj%df_dPar)
+        dp%QBASE_2=0._wp
+        dp%QBASE_2A=0._wp
+        dp%QBASE_2B=0._wp
+      end associate
+    endif
 
+    associate(s=>fuseStruct%step%state1,q=>fuseStruct%step%flux,p=>fuseStruct%par%param_adjust, &
+              c=>fuseStruct%par%param_derive)
+      q%QBASE_2A=0._wp
+      q%QBASE_2B=0._wp
+      select case(SMODL%iARCH2)
+      case(iopt_tens2pll_2)
+        ! Explicit free-water stores are held fixed. Capacity allocation
+        ! affects the SAC reference rate but has no direct discharge term.
+        q%QBASE_2A=p%QBRATE_2A*s%FREE_2A
+        q%QBASE_2B=p%QBRATE_2B*s%FREE_2B
+        q%QBASE_2=q%QBASE_2A+q%QBASE_2B
+        if(states)then
+          associate(ds=>fuseStruct%adj%df_dS)
+            do j=1,NSTATE
+              select case(CSTATE(j)%iSNAME)
+              case(iopt_FREE2A); ds(j)%QBASE_2A=p%QBRATE_2A
+              case(iopt_FREE2B); ds(j)%QBASE_2B=p%QBRATE_2B
+              end select
+            enddo
+            ds%QBASE_2=ds%QBASE_2A+ds%QBASE_2B
+          end associate
+        endif
+        if(params)then
+          associate(dp=>fuseStruct%adj%df_dPar)
+            dp(parIndex(iQbRate2A))%QBASE_2A=s%FREE_2A
+            dp(parIndex(iQbRate2B))%QBASE_2B=s%FREE_2B
+            dp%QBASE_2=dp%QBASE_2A+dp%QBASE_2B
+          end associate
+        endif
+        return
+
+      case(iopt_unlimfrc_2)
+        q%QBASE_2=p%QB_PRMS*s%WATR_2
+        dqb_dw=p%QB_PRMS
+        if(params) fuseStruct%adj%df_dPar(parIndex(iQbPrms))%QBASE_2=s%WATR_2
+
+      case(iopt_unlimpow_2)
+        ! Both direct and topography-derived reference rates. Add explicit
+        ! exponent and storage-ratio terms to the cached QBSAT contribution.
+        chi=s%WATR_2/p%MAXWATR_2
+        if(params)then
+          call smooth_power(chi,p%QB_POWR,power_eps,phi,dphi_dx,dphi_dp)
+          associate(dp=>fuseStruct%adj%df_dPar)
+            dp%QBASE_2=phi*dQbsat_dPar
+            dp(ip)%QBASE_2=dp(ip)%QBASE_2+c%QBSAT*dphi_dp
+            dp(iw)%QBASE_2=dp(iw)%QBASE_2-c%QBSAT*dphi_dx*chi/p%MAXWATR_2
+          end associate
+        else
+          call smooth_power(chi,p%QB_POWR,power_eps,phi,dphi_dx)
+        endif
+        q%QBASE_2=c%QBSAT*phi
+        if(states) dqb_dw=c%QBSAT*dphi_dx/p%MAXWATR_2
+
+      case(iopt_fixedsiz_2)
+        ! Retain the ordinary power law for the finite reservoir. The
+        ! positive-exponent limit of chi**n log(chi) at zero is zero.
+        chi=s%WATR_2/p%MAXWATR_2
+        phi=chi**p%QB_POWR
+        q%QBASE_2=p%BASERTE*phi
+        if(params)then
+          associate(dp=>fuseStruct%adj%df_dPar)
+            dp(parIndex(iBaseRte))%QBASE_2=phi
+            dp(iw)%QBASE_2=-p%QB_POWR*q%QBASE_2/p%MAXWATR_2
+            if(chi>0._wp) dp(ip)%QBASE_2=q%QBASE_2*log(chi)
+          end associate
+        endif
+        if(states)then
+          if(chi>0._wp)then
+            dqb_dw=p%BASERTE*p%QB_POWR*chi**(p%QB_POWR-1._wp)/p%MAXWATR_2
+          else
+            ! FUSE settings specify QB_POWR >= 1. At a dry boundary use
+            ! the right derivative, including the linear limit at n=1.
+            dqb_dw=0._wp
+            if(p%QB_POWR==1._wp) dqb_dw=p%BASERTE/p%MAXWATR_2
+            if(p%QB_POWR<1._wp.and.p%BASERTE/=0._wp) &
+              error stop 'q_baseflow: singular dry fixedsiz_2 slope for QB_POWR < 1'
+          endif
+        endif
+
+      case(iopt_topmdexp_2)
+        ! Historical forward-only option outside the compatible model set.
+        q%QBASE_2=c%QBSAT*exp(-(1._wp-s%WATR_2/p%MAXWATR_2))
+        if(states) error stop 'q_baseflow: unsupported topmdexp_2 derivatives'
+      case default
+        error stop 'q_baseflow: unknown groundwater architecture'
+      end select
+      if(states)then
+        do j=1,NSTATE
+          if(CSTATE(j)%iSNAME==iopt_WATR_2) fuseStruct%adj%df_dS(j)%QBASE_2=dqb_dw
+        enddo
+      endif
     end associate
-   
-   ! --------------------------------------------------------------------------------------
-   CASE(iopt_topmdexp_2) ! topmodel exponential reservoir (-HUGE to HUGE)
-    M_FLUX%QBASE_2  = DPARAM%QBSAT * EXP( -(1. - TSTATE%WATR_2/MPARAM%MAXWATR_2) )
-    if(comp_dflux) stop "q_baseflow: derivative not implemented yet for iopt_topmdexp_2"
-
-   ! --------------------------------------------------------------------------------------
-   CASE(iopt_fixedsiz_2) ! baseflow reservoir of fixed size
-    M_FLUX%QBASE_2  = MPARAM%BASERTE * (TSTATE%WATR_2/MPARAM%MAXWATR_2)**MPARAM%QB_POWR
-    if(comp_dflux) stop "q_baseflow: derivative not implemented yet for iopt_fixedsiz_2"
-   
-   ! --------------------------------------------------------------------------------------
-   CASE DEFAULT
-    print *, "SMODL%iARCH2 must be iopt_tens2pll_2, iopt_unlimfrc_2, iopt_unlimpow_2"
-    print *, "  iopt_topmdexp_2, or iopt_fixedsiz_2"
-    STOP
-   ! --------------------------------------------------------------------------------------
-  
-  END SELECT
-  ! ---------------------------------------------------------------------------------------
-  
-       ! populate derivative vector
-  if(comp_dflux)then
-    do iState=1,nState
-      select case(cState(iState)%iSNAME)
-       case (iopt_WATR_2); dfx_dS(iState)%QBASE_2 = dqb_dw ! exists if one state in the upper layer
-      end select  ! no default needed
-    end do ! looping through states
-  endif
-
-  end associate  ! end association with variables in the data structures
-  END SUBROUTINE Q_BASEFLOW_DIFF
-
+  end subroutine q_baseflow_diff
 end module Q_BASEFLOW_DIFF_module

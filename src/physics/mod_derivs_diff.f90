@@ -70,10 +70,6 @@ contains
 
   if(present(par).or.present(inputs)) call checkSoilPartials(fuseStruct,par)
 
-  ! The single-layer flux routines write only their active state columns.
-  if(comp_dflux)then
-    fuseStruct%adj%df_dS%QBASE_2=0._wp
-  endif
   if(present(par))then
     call computeFluxes(par%parIndex,par%dCap_dPar,par%dQbsat_dPar)
   else
@@ -94,11 +90,6 @@ contains
       call qpercolate_diff(fuseStruct,comp_dflux,parIndex,dCap,dQbsat_dPar)
       call q_baseflow_diff(fuseStruct,comp_dflux,parIndex,dQbsat_dPar)
       call q_misscell_diff(fuseStruct,comp_dflux,parIndex,inputs)
-      if(present(parIndex))then
-        ! Leave the snow-derived EFF_PPT sensitivities intact.
-        fuseStruct%adj%df_dPar%QBASE_2A=0._wp
-        fuseStruct%adj%df_dPar%QBASE_2B=0._wp
-      endif
     end subroutine computeFluxes
 
   END SUBROUTINE MOD_DERIVS_DIFF
