@@ -5,6 +5,12 @@ USE nrtype
 implicit none
 ! Structural incompatibility is independent of differentiable implementation status.
 integer(I4B), parameter :: soilRejected=-1, soilPending=0, soilActive=1
+! Internal properties, not additional user choices or model identifiers.
+integer(i4b), parameter :: layoutSingle=1, layoutParallel=2
+integer(i4b), parameter :: storageFinite=1, storageReference=2
+integer(i4b), parameter :: drainLinear=1, drainPower=2, drainRegularizedPower=3, drainParallel=4
+integer(i4b), parameter :: rateLinear=1, rateSpecified=2, rateTopography=3, rateParallel=4
+integer(i4b), parameter :: weightAbsent=0, weightQuintic=1, sumComponents=2
 ! parameterised descriptions
 integer(I4B), parameter ::  iopt_additive_e = 1001, &
                             iopt_multiplc_e = 1002, &
@@ -48,6 +54,71 @@ integer(I4B), parameter ::  iopt_TENS1A = 9001, &
 ! ------------------------------------------
 contains
 ! ------------------------------------------
+! Resolve a complete soil decision tuple without consulting global SMODL.
+! A pending model is structurally valid. Preserve the existing activation
+! gates and rejection messages. No new physics is enabled by this translation.
+pure subroutine resolveLowerLayer(model,lower,status,reason,partition)
+  use model_defn_types, only: UMODEL,lowerLayerOptions,soilPartitionPolicy
+  type(UMODEL), intent(in) :: model
+  type(lowerLayerOptions), intent(out) :: lower
+  integer(i4b), intent(out) :: status
+  character(*), optional, intent(out) :: reason
+  type(soilPartitionPolicy), optional, intent(out) :: partition
+
+  lower=lowerLayerOptions()
+  if(present(partition)) partition=soilPartitionPolicy()
+  call classifySoil(model,status,reason)
+  if(status==soilRejected) return
+
+  lower%stateLayout=layoutSingle
+  select case(model%iARCH2)
+  case(iopt_tens2pll_2)
+    lower%stateLayout=layoutParallel
+    lower%storageRole=storageFinite
+    lower%drainageLaw=drainParallel
+    lower%referenceRate=rateParallel
+  case(iopt_fixedsiz_2)
+    lower%storageRole=storageFinite
+    lower%drainageLaw=drainPower
+    lower%referenceRate=rateSpecified
+  case(iopt_unlimfrc_2)
+    lower%storageRole=storageReference
+    lower%drainageLaw=drainLinear
+    lower%referenceRate=rateLinear
+  case(iopt_unlimpow_2)
+    lower%storageRole=storageReference
+    lower%drainageLaw=drainRegularizedPower
+    lower%referenceRate=merge(rateSpecified,rateTopography,model%iQBSAT==iopt_direct_qbs)
+  end select
+
+  ! The evaporation schemes draw from at most two tension stores.
+  lower%allowEvaporation=lower%storageRole==storageFinite.and.model%iARCH1/=iopt_tension2_1
+  ! Linear drainage can still use a fitted transmissivity exponent for runoff.
+  lower%requiresTopoIndex=model%iQSURF==iopt_tmdl_param.or.lower%referenceRate==rateTopography
+
+  ! Target policy only. Keep the current Q_MISSCELL_DIFF weights until PJ2c.6.
+  if(.not.present(partition)) return
+  ! A full donor must pass on all incoming water even at zero withdrawal.
+  ! Internal transfers cancel in the soil balance, but that cancellation
+  ! alone cannot keep an individual store within capacity. Use a quintic
+  ! for both transfers and system overflow, with distinct destinations.
+  if(model%iARCH1==iopt_tension2_1) partition%rchr2excs=weightQuintic
+  if(model%iARCH1/=iopt_onestate_1) partition%tens2free_1=weightQuintic
+  if(lower%stateLayout==layoutParallel) partition%tens2free_2=weightQuintic
+
+  ! External overflow supplies routing. A quintic goes from exactly zero to
+  ! one over the final interval below capacity. Single-store VIC already
+  ! directs all effective precipitation to surface runoff at saturation.
+  if(model%iARCH1/=iopt_onestate_1.or.model%iQSURF/=iopt_arno_x_vic) partition%oflow_1=weightQuintic
+  if(lower%stateLayout==layoutParallel)then
+    partition%oflow_2a=weightQuintic
+    partition%oflow_2b=weightQuintic
+    partition%oflow_2=sumComponents
+  else if(lower%storageRole==storageFinite)then
+    partition%oflow_2=weightQuintic
+  endif
+end subroutine resolveLowerLayer
+
 pure logical function sac_percolation_compatible(arch2) result(compatible)
 ! SAC lower-zone demand requires a finite physical storage capacity.
 ! MAXWATR_2 is only a reference scale for unlimited groundwater.

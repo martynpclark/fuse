@@ -315,6 +315,12 @@ contains
   REAL(WP), INTENT(IN) :: STATE, STATE_MAX, DELTA
   REAL(WP) :: W, x
 
+  ! Check capacity before normalizing. Rounding can otherwise place a
+  ! full store just inside the transition and retain some incoming water.
+  IF (STATE >= STATE_MAX) THEN
+     W = 1._WP
+     RETURN
+  END IF
   x = (STATE - (STATE_MAX - DELTA)) / DELTA
   IF (x <= 0._WP) THEN
      W = 0._WP
@@ -343,7 +349,7 @@ contains
   REAL(WP), INTENT(IN) :: STATE, STATE_MAX, DELTA
   REAL(WP) :: DWDS, x
 
-  IF (DELTA <= 0._WP) THEN
+  IF (DELTA <= 0._WP .OR. STATE >= STATE_MAX) THEN
      DWDS = 0._WP
      RETURN
   END IF

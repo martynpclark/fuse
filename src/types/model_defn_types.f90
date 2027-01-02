@@ -16,6 +16,22 @@ MODULE model_defn_types
 
  public :: DESC, UMODEL, SNAMES, FNAMES
 
+ ! Resolved decisions only. Keep UMODEL and the external decision codes intact.
+ public :: lowerLayerOptions, soilPartitionPolicy
+
+ type lowerLayerOptions
+   integer(i4b) :: stateLayout=0, storageRole=0
+   integer(i4b) :: drainageLaw=0, referenceRate=0
+   logical :: allowEvaporation=.false., requiresTopoIndex=.false.
+ end type lowerLayerOptions
+
+ ! Intended differentiable weights for PJ2c.6, separate from the state layout.
+ ! Zero denotes an absent flux. No storage, parameters or mutable cache here.
+ type soilPartitionPolicy
+   integer(i4b) :: rchr2excs=0, tens2free_1=0, tens2free_2=0
+   integer(i4b) :: oflow_1=0, oflow_2=0, oflow_2a=0, oflow_2b=0
+ end type soilPartitionPolicy
+
  ! description of model component
  TYPE DESC
   CHARACTER(LEN=16)                    :: MCOMPONENT      ! description of model component
