@@ -22,19 +22,20 @@ contains
   USE work_types, only: fuse_work                       ! fuse work type
   USE model_defn                                        ! model definition structure
   USE model_defnames
-  use par_derive_module, only: nParSoil, iLogLamb, iQbPowr, iMaxWatr2
+  use par_derive_module, only: nParSoil, iMaxWatr1, iAxvBexp, iFracTen, iSareaMax, &
+                               iLogLamb, iQbPowr, iMaxWatr2
   use multiconst, only: pi
   use smoothers, only: smooth_power, power_eps, smooth_fraction, evap_eps
   IMPLICIT NONE
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
-  ! Supplying the validated soilParIndex map requests fixed-input TOPMODEL partials.
+  ! Supplying the validated soilParIndex map requests fixed-input runoff partials.
   integer(i4b), intent(in), optional :: parIndex(nParSoil)
   ! internal variables -- vic
-  real(wp) :: u, unsaturated, d_unsat_du, ds_dw
+  real(wp) :: u, unsaturated, d_unsat_du, d_unsat_db, ds_dw
   ! internal variables -- prms
-  real(wp) :: phi, dphi_dz
+  real(wp) :: phi, dphi_dz, chiTens, areaScale
   ! internal variables -- topmodel
   real(wp), parameter :: zeta0=3._wp
   real(wp) :: sigma, zetaCrit, z, dArea_dCrit, n, nOverPow
@@ -61,10 +62,18 @@ contains
   if(comp_dflux) dfx_dS(:)%SATAREA = 0._wp
 
   if(present(parIndex))then
-    if(SMODL%iQSURF/=iopt_tmdl_param) error stop "QSATEXCESS_DIFF: parameter partials require TOPMODEL"
     if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "QSATEXCESS_DIFF: missing parameter workspace"
-    if(minval(parIndex([iLogLamb,iQbPowr,iMaxWatr2]))<1 .or. &
-       maxval(parIndex)>size(fuseStruct%adj%df_dPar)) error stop "QSATEXCESS_DIFF: invalid soil map"
+    if(maxval(parIndex)>size(fuseStruct%adj%df_dPar)) error stop "QSATEXCESS_DIFF: invalid soil map"
+    ! Only active parameters have positive column indices.
+    select case(SMODL%iQSURF)
+      case(iopt_arno_x_vic)
+        if(min(parIndex(iMaxWatr1),parIndex(iAxvBexp))<1) error stop "QSATEXCESS_DIFF: invalid VIC map"
+      case(iopt_prms_varnt)
+        if(SMODL%iARCH1/=iopt_onestate_1) error stop "QSATEXCESS_DIFF: PRMS partials require onestate_1"
+        if(minval(parIndex([iMaxWatr1,iFracTen,iSareaMax]))<1) error stop "QSATEXCESS_DIFF: invalid PRMS map"
+      case(iopt_tmdl_param)
+        if(minval(parIndex([iLogLamb,iQbPowr,iMaxWatr2]))<1) error stop "QSATEXCESS_DIFF: invalid TOPMODEL map"
+    end select
     fuseStruct%adj%df_dPar(:)%SATAREA = 0._wp
   endif
 
@@ -83,7 +92,14 @@ contains
 
     ! ----- compute flux ----------------------------------------------------------------------------
     u  = 1._wp - w/wmax
-    call smooth_power(u, b, power_eps, unsaturated, d_unsat_du)
+    if(present(parIndex))then
+      call smooth_power(u, b, power_eps, unsaturated, d_unsat_du, d_unsat_db)
+      ! At fixed WATR_1, increasing capacity increases the unsaturated fraction.
+      fuseStruct%adj%df_dPar(parIndex(iMaxWatr1))%SATAREA = -(w/wmax)*d_unsat_du/wmax
+      fuseStruct%adj%df_dPar(parIndex(iAxvBexp))%SATAREA  = -d_unsat_db
+    else
+      call smooth_power(u, b, power_eps, unsaturated, d_unsat_du)
+    endif
     M_FLUX%SATAREA = 1._wp - unsaturated
 
     if(comp_dflux)then
@@ -107,8 +123,17 @@ contains
     select case(SMODL%iARCH1)
     case(iopt_onestate_1)
       ! Smooth the diagnostic tension fraction once, before the cap on TENS_1.
-      call smooth_fraction(TSTATE%WATR_1/DPARAM%MAXTENS_1, evap_eps, phi, dphi_dz)
+      chiTens = TSTATE%WATR_1/DPARAM%MAXTENS_1
+      call smooth_fraction(chiTens, evap_eps, phi, dphi_dz)
       M_FLUX%SATAREA = MPARAM%SAREAMAX * phi
+
+      if(present(parIndex))then
+        ! MAXTENS_1 = FRACTEN * MAXWATR_1. Both factors enter through chiTens.
+        areaScale = -MPARAM%SAREAMAX*chiTens*dphi_dz
+        fuseStruct%adj%df_dPar(parIndex(iMaxWatr1))%SATAREA = areaScale/MPARAM%MAXWATR_1
+        fuseStruct%adj%df_dPar(parIndex(iFracTen))%SATAREA  = areaScale/MPARAM%FRACTEN
+        fuseStruct%adj%df_dPar(parIndex(iSareaMax))%SATAREA = phi
+      endif
 
       if(comp_dflux)then
         do iState=1,nState
