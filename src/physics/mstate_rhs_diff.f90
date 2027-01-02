@@ -75,14 +75,14 @@ contains
   ! ---------------------------------------------------------------------------------------
 
   ! compute time derivatives
-  SELECT CASE(SMODL%iARCH2)
-   CASE(iopt_tens2pll_2) ! tension reservoir plus two parallel tanks
+  SELECT CASE(lowerLayout(SMODL%iARCH2))
+   CASE(layoutParallel) ! tension reservoir plus two parallel tanks
     DX_DT%TENS_2  = M_FLUX%QPERC_12*(1._WP-MPARAM%PERCFRAC) - M_FLUX%EVAP_2 - M_FLUX%TENS2FREE_2
     DX_DT%FREE_2A = M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP - M_FLUX%QBASE_2A &
                     - M_FLUX%OFLOW_2A
     DX_DT%FREE_2B = M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP - M_FLUX%QBASE_2B &
                     - M_FLUX%OFLOW_2B
-   CASE(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2,iopt_fixedsiz_2) ! single state
+   CASE(layoutSingle) ! single state
     ! (NOTE: M_FLUX%OFLOW_2=0 for 'unlimfrc_2','unlimpow_2','topmdexp_2') 
     DX_DT%WATR_2  = M_FLUX%QPERC_12 - M_FLUX%EVAP_2 - M_FLUX%QBASE_2 - M_FLUX%OFLOW_2
    CASE DEFAULT
@@ -95,7 +95,7 @@ contains
   ! Assume no interflow, lower-layer evaporation or lower-layer overflow.
   if(comp_dflux)then
     if(SMODL%iARCH1 /= iopt_onestate_1) stop "mstate_rhs: only iopt_onestate_1 currently implemented"
-    if(SMODL%iARCH2 == iopt_tens2pll_2) stop "mstate_rhs: iopt_tens2pll_2 not currently implemented"
+    if(lowerLayout(SMODL%iARCH2) == layoutParallel) stop "mstate_rhs: iopt_tens2pll_2 not currently implemented"
     do iState=1,nState
       select case(cState(iState)%iSNAME)
         case(iopt_WATR_1)

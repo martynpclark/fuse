@@ -8,7 +8,7 @@ integer(I4B), parameter :: soilRejected=-1, soilPending=0, soilActive=1
 ! Internal properties, not additional user choices or model identifiers.
 integer(i4b), parameter :: layoutSingle=1, layoutParallel=2
 integer(i4b), parameter :: storageFinite=1, storageReference=2
-integer(i4b), parameter :: drainLinear=1, drainPower=2, drainRegularizedPower=3, drainParallel=4
+integer(i4b), parameter :: drainLinear=1, drainPower=2, drainRegularizedPower=3, drainParallel=4, drainHistorical=5
 integer(i4b), parameter :: rateLinear=1, rateSpecified=2, rateTopography=3, rateParallel=4
 integer(i4b), parameter :: weightAbsent=0, weightQuintic=1, sumComponents=2
 ! parameterised descriptions
@@ -54,6 +54,41 @@ integer(I4B), parameter ::  iopt_TENS1A = 9001, &
 ! ------------------------------------------
 contains
 ! ------------------------------------------
+! These projections also work during setup before the full tuple is valid.
+! Keep the historical exponential option outside classifySoil.
+pure integer(i4b) function lowerLayout(arch2) result(layout)
+  integer(i4b), intent(in) :: arch2
+  select case(arch2)
+  case(iopt_tens2pll_2)
+    layout=layoutParallel
+  case(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_fixedsiz_2,iopt_topmdexp_2)
+    layout=layoutSingle
+  case default
+    layout=0
+  end select
+end function lowerLayout
+
+! Numerical form of the drainage law, independent of the storage layout.
+! The linear limit cancels the reference scale exactly. Retain the ordinary
+! finite-store power and the regularized groundwater power near zero.
+pure integer(i4b) function lowerDrainage(arch2) result(law)
+  integer(i4b), intent(in) :: arch2
+  select case(arch2)
+  case(iopt_tens2pll_2)
+    law=drainParallel
+  case(iopt_unlimfrc_2)
+    law=drainLinear
+  case(iopt_fixedsiz_2)
+    law=drainPower
+  case(iopt_unlimpow_2)
+    law=drainRegularizedPower
+  case(iopt_topmdexp_2)
+    law=drainHistorical
+  case default
+    law=0
+  end select
+end function lowerDrainage
+
 ! Resolve a complete soil decision tuple without consulting global SMODL.
 ! A pending model is structurally valid. Preserve the existing activation
 ! gates and rejection messages. No new physics is enabled by this translation.
@@ -70,24 +105,20 @@ pure subroutine resolveLowerLayer(model,lower,status,reason,partition)
   call classifySoil(model,status,reason)
   if(status==soilRejected) return
 
-  lower%stateLayout=layoutSingle
+  lower%stateLayout=lowerLayout(model%iARCH2)
+  lower%drainageLaw=lowerDrainage(model%iARCH2)
   select case(model%iARCH2)
   case(iopt_tens2pll_2)
-    lower%stateLayout=layoutParallel
     lower%storageRole=storageFinite
-    lower%drainageLaw=drainParallel
     lower%referenceRate=rateParallel
   case(iopt_fixedsiz_2)
     lower%storageRole=storageFinite
-    lower%drainageLaw=drainPower
     lower%referenceRate=rateSpecified
   case(iopt_unlimfrc_2)
     lower%storageRole=storageReference
-    lower%drainageLaw=drainLinear
     lower%referenceRate=rateLinear
   case(iopt_unlimpow_2)
     lower%storageRole=storageReference
-    lower%drainageLaw=drainRegularizedPower
     lower%referenceRate=merge(rateSpecified,rateTopography,model%iQBSAT==iopt_direct_qbs)
   end select
 

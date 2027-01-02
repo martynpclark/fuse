@@ -13,6 +13,7 @@ program soil_drainage_unit
   use assign_stt_module, only: assign_stt
   use par_insert_module, only: put_parset
   use par_derive_module, only: par_derive,soilReferenceDeriv,nParSoil,soilParName,nSoilCap
+  use par_derive_module, only: iBaseRte,iMaxWatr2
   use xtry_2_str_module, only: XTRY_2_STR
   use q_baseflow_diff_module, only: q_baseflow_diff
   use multi_flux_types, only: fluxes
@@ -150,6 +151,16 @@ contains
                any(dp(3,:)/=dp(1,:)+dp(2,:))) error stop 'parallel drainage closure'
           else
             if(any(y(1:2)/=0).or.any(ds(1:2,:)/=0).or.any(dp(1:2,:)/=0)) error stop 'unused reservoirs'
+          endif
+          ! Transform the n=1 direct rate back to k=q0/Sref. At fixed k,
+          ! the direct and implicit storage-scale terms must cancel.
+          if(powers(r)==1._wp.and.(SMODL%iARCH2==iopt_fixedsiz_2.or. &
+             (SMODL%iARCH2==iopt_unlimpow_2.and.SMODL%iQBSAT==iopt_direct_qbs)))then
+            associate(m=>w%par%param_adjust%MAXWATR_2,b=>w%par%param_adjust%BASERTE, &
+                      water=>w%step%state1%WATR_2)
+              call compare([y(3),m*dp(3,idx(iBaseRte)),dp(3,idx(iMaxWatr2))+b/m*dp(3,idx(iBaseRte))], &
+                           [b/m*water,water,0._wp],3,0)
+            end associate
           endif
           z=cmplx([x,p],0._wp,wp)
           target=reference(list,z)

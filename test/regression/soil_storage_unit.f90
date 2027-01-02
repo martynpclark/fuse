@@ -11,6 +11,7 @@ program soil_storage_unit
   use par_insert_module, only: put_parset
   use par_derive_module
   use multistate_types, only: statev
+  use str_2_xtry_module, only: STR_2_XTRY
   use xtry_2_str_module, only: XTRY_2_STR
   implicit none
   ! Binary fractions make the two field-capacity ties exact, including
@@ -77,6 +78,15 @@ contains
       case default; error stop 'unexpected state'
       end select
     enddo
+    ! Unlimited storage can exceed its reference. Check both state orders.
+    if(any(SMODL%iARCH2==[iopt_unlimfrc_2,iopt_unlimpow_2]))then
+      x=scale/2
+      where(CSTATE%iSNAME==iopt_WATR_2) x=1.5_wp*scale
+      call XTRY_2_STR(x,s,base%param_derive)
+      call STR_2_XTRY(s,xt)
+      if(any(xt/=x).or.s%WATR_2/=768._wp.or.s%TENS_2/=256._wp.or.s%FREE_2/=512._wp) &
+        error stop 'groundwater above reference'
+    endif
     do k=1,size(fill)
       f=fill(k)
       x=scale*f
@@ -95,6 +105,8 @@ contains
       DPARAM%MAXTENS_1=1._wp
       DPARAM%MAXTENS_2=2._wp
       call XTRY_2_STR(x,s,base%param_derive,ds,dp,dc)
+      call STR_2_XTRY(s,xt)
+      if(any(xt/=x)) error stop 'storage round trip'
       if(any(fields(s)/=y)) error stop 'local reconstruction'
       call XTRY_2_STR(x,s,base%param_derive,dState_dS=one(:NSTATE))
       call setup(p,list)

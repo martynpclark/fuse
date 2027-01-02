@@ -82,8 +82,8 @@ contains
   ! ---------------------------------------------------------------------------------------
   ! (2) DEFINE STATE VARIABLES IN THE LOWER LAYER
   ! ---------------------------------------------------------------------------------------
-  SELECT CASE(SMODL%iARCH2)
-   CASE(iopt_tens2pll_2)
+  SELECT CASE(lowerLayout(SMODL%iARCH2))
+   CASE(layoutParallel)
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'EVAP_2     '  
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'TENS2FREE_2'
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'QBASE_2A   '
@@ -92,7 +92,7 @@ contains
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'OFLOW_2A   '
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'OFLOW_2B   '
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'OFLOW_2    '
-   CASE(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2,iopt_fixedsiz_2)
+   CASE(layoutSingle)
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'EVAP_2     '
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'QBASE_2    '
     N_FLUX=N_FLUX+1; C_FLUX(N_FLUX)%FNAME = 'OFLOW_2    '

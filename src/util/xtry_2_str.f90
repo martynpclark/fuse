@@ -34,6 +34,7 @@ TYPE(PARDVD), OPTIONAL, INTENT(IN) :: derived
 TYPE(STATEV), OPTIONAL, INTENT(OUT) :: dState_dS(:),dState_dPar(:)
 REAL(WP), OPTIONAL, INTENT(IN) :: dCap_dPar(:,:)
 ! internal
+INTEGER(I4B) :: layout2
 REAL(WP) :: cap1,cap2
 TYPE(STATEV), PARAMETER :: zero=STATEV(0._wp,0._wp,0._wp,0._wp,0._wp,0._wp, &
                                       0._wp,0._wp,0._wp,0._wp,0._wp,0._wp)
@@ -42,14 +43,15 @@ REAL(WP),PARAMETER::missingValue=-9999._wp
 ! ---------------------------------------------------------------------------------------
 ! (A) POPULATE THE TEMPORARY STATE STRUCTURE WITH VALUES OF XSTATE
 ! ---------------------------------------------------------------------------------------
+layout2=lowerLayout(SMODL%iARCH2)
 cap1=0._wp
 cap2=0._wp
 IF (PRESENT(derived)) THEN
  IF (SMODL%iARCH1==iopt_onestate_1) cap1=derived%MAXTENS_1
- IF (SMODL%iARCH2/=iopt_tens2pll_2) cap2=derived%MAXTENS_2
+ IF (layout2==layoutSingle) cap2=derived%MAXTENS_2
 ELSE
  IF (SMODL%iARCH1==iopt_onestate_1) cap1=DPARAM%MAXTENS_1
- IF (SMODL%iARCH2/=iopt_tens2pll_2) cap2=DPARAM%MAXTENS_2
+ IF (layout2==layoutSingle) cap2=DPARAM%MAXTENS_2
 ENDIF
 IF (PRESENT(dState_dS)) THEN
  IF (SIZE(dState_dS)/=NSTATE) ERROR STOP 'XTRY_2_STR: state dimension'
@@ -113,11 +115,11 @@ SELECT CASE(SMODL%iARCH1)  ! (upper layer architecture)
   STOP
 END SELECT  ! (upper layer architechure)
 ! ---------------------------------------------------------------------------------------
-SELECT CASE(SMODL%iARCH2)  ! (lower layer architecture)
- CASE(iopt_tens2pll_2) ! tension reservoir plus two parallel tanks
+SELECT CASE(layout2)  ! (lower layer architecture)
+ CASE(layoutParallel) ! tension reservoir plus two parallel tanks
   TMPSTR%FREE_2  = TMPSTR%FREE_2A + TMPSTR%FREE_2B           ! free storage
   TMPSTR%WATR_2  = TMPSTR%TENS_2  + TMPSTR%FREE_2            ! total storage
- CASE(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2,iopt_fixedsiz_2) ! single baseflow reservoir
+ CASE(layoutSingle) ! single baseflow reservoir
   TMPSTR%TENS_2  = MIN(TMPSTR%WATR_2, cap2)      ! tension storage
   TMPSTR%FREE_2  = MAX(0._wp, TMPSTR%WATR_2 - cap2) ! free storage
   TMPSTR%FREE_2A = missingValue                              ! primary reservoir (undefined) 
@@ -143,7 +145,7 @@ IF (PRESENT(dState_dS)) THEN
   IF (SMODL%iARCH1==iopt_tension2_1) dState_dS%TENS_1=dState_dS%TENS_1A+dState_dS%TENS_1B
   dState_dS%WATR_1=dState_dS%TENS_1+dState_dS%FREE_1
  ENDIF
- IF (SMODL%iARCH2==iopt_tens2pll_2) THEN
+ IF (layout2==layoutParallel) THEN
   dState_dS%FREE_2=dState_dS%FREE_2A+dState_dS%FREE_2B
   dState_dS%WATR_2=dState_dS%TENS_2+dState_dS%FREE_2
  ELSEIF (TMPSTR%WATR_2<=cap2) THEN
@@ -158,7 +160,7 @@ IF (PRESENT(dState_dPar)) THEN
   dState_dPar%TENS_1= dCap_dPar(:,iMaxTens1)
   dState_dPar%FREE_1=-dCap_dPar(:,iMaxTens1)
  ENDIF
- IF (SMODL%iARCH2/=iopt_tens2pll_2.AND.TMPSTR%WATR_2>cap2) THEN
+ IF (layout2==layoutSingle.AND.TMPSTR%WATR_2>cap2) THEN
   dState_dPar%TENS_2= dCap_dPar(:,iMaxTens2)
   dState_dPar%FREE_2=-dCap_dPar(:,iMaxTens2)
  ENDIF

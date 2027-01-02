@@ -20,9 +20,10 @@ contains
     integer(i4b), optional, intent(in) :: parIndex(nParSoil)
     real(wp), optional, intent(in) :: dQbsat_dPar(:)
     logical :: states,params
-    integer(i4b) :: j,ip,iw
+    integer(i4b) :: j,ip,iw,law
     real(wp) :: phi,dphi_dx,dphi_dp,dqb_dw,chi
 
+    law=lowerDrainage(SMODL%iARCH2)
     states=.false.
     if(present(want_dflux)) states=want_dflux
     params=present(parIndex)
@@ -42,12 +43,12 @@ contains
       if(minval(parIndex)<0.or.maxval(parIndex)>size(dQbsat_dPar)) error stop 'q_baseflow: invalid soil map'
       ip=parIndex(iQbPowr)
       iw=parIndex(iMaxWatr2)
-      select case(SMODL%iARCH2)
-      case(iopt_tens2pll_2)
+      select case(law)
+      case(drainParallel)
         if(min(parIndex(iQbRate2A),parIndex(iQbRate2B))<1) error stop 'q_baseflow: missing parallel rates'
-      case(iopt_unlimfrc_2)
+      case(drainLinear)
         if(parIndex(iQbPrms)<1) error stop 'q_baseflow: missing QB_PRMS'
-      case(iopt_unlimpow_2,iopt_fixedsiz_2)
+      case(drainRegularizedPower,drainPower)
         if(min(ip,iw,parIndex(iBaseRte))<1) error stop 'q_baseflow: missing power parameters'
       case default
         error stop 'q_baseflow: unsupported parameter derivatives'
@@ -63,8 +64,8 @@ contains
               c=>fuseStruct%par%param_derive)
       q%QBASE_2A=0._wp
       q%QBASE_2B=0._wp
-      select case(SMODL%iARCH2)
-      case(iopt_tens2pll_2)
+      select case(law)
+      case(drainParallel)
         ! Explicit free-water stores are held fixed. Capacity allocation
         ! affects the SAC reference rate but has no direct discharge term.
         q%QBASE_2A=p%QBRATE_2A*s%FREE_2A
@@ -90,12 +91,15 @@ contains
         endif
         return
 
-      case(iopt_unlimfrc_2)
+      case(drainLinear)
+        ! q0=QB_PRMS*Sref and P_1(S/Sref)=S/Sref. Cancel Sref
+        ! analytically, including in the partials. QB_POWR may still
+        ! control TOPMODEL runoff and must not enter this drainage law.
         q%QBASE_2=p%QB_PRMS*s%WATR_2
         dqb_dw=p%QB_PRMS
         if(params) fuseStruct%adj%df_dPar(parIndex(iQbPrms))%QBASE_2=s%WATR_2
 
-      case(iopt_unlimpow_2)
+      case(drainRegularizedPower)
         ! Both direct and topography-derived reference rates. Add explicit
         ! exponent and storage-ratio terms to the cached QBSAT contribution.
         chi=s%WATR_2/p%MAXWATR_2
@@ -112,7 +116,7 @@ contains
         q%QBASE_2=c%QBSAT*phi
         if(states) dqb_dw=c%QBSAT*dphi_dx/p%MAXWATR_2
 
-      case(iopt_fixedsiz_2)
+      case(drainPower)
         ! Retain the ordinary power law for the finite reservoir. The
         ! positive-exponent limit of chi**n log(chi) at zero is zero.
         chi=s%WATR_2/p%MAXWATR_2
@@ -138,7 +142,7 @@ contains
           endif
         endif
 
-      case(iopt_topmdexp_2)
+      case(drainHistorical)
         ! Historical forward-only option outside the compatible model set.
         q%QBASE_2=c%QBSAT*exp(-(1._wp-s%WATR_2/p%MAXWATR_2))
         if(states) error stop 'q_baseflow: unsupported topmdexp_2 derivatives'

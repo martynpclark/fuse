@@ -38,10 +38,10 @@ contains
     case default
       error stop 'ASSIGN_STT: unknown upper architecture'
   end select
-  select case(SMODL%iARCH2)
-    case(iopt_tens2pll_2)
+  select case(lowerLayout(SMODL%iARCH2))
+    case(layoutParallel)
       lower=[iopt_TENS_2,iopt_FREE2A,iopt_FREE2B]
-    case(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2,iopt_fixedsiz_2)
+    case(layoutSingle)
       lower=[iopt_WATR_2]
     case default
       error stop 'ASSIGN_STT: unknown lower architecture'
