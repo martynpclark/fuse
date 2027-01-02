@@ -7,7 +7,7 @@ module QSATEXCESS_DIFF_MODULE
 
 contains 
 
-  SUBROUTINE QSATEXCESS_DIFF(fuseStruct, want_dflux)
+  SUBROUTINE QSATEXCESS_DIFF(fuseStruct, want_dflux, parIndex)
   ! -------------------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -22,19 +22,22 @@ contains
   USE work_types, only: fuse_work                       ! fuse work type
   USE model_defn                                        ! model definition structure
   USE model_defnames
+  use par_derive_module, only: nParSoil, iLogLamb, iQbPowr, iMaxWatr2
   use multiconst, only: pi
   use smoothers, only: smooth_power, power_eps, smooth_fraction, evap_eps
   IMPLICIT NONE
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
+  ! Supplying the validated soilParIndex map requests fixed-input TOPMODEL partials.
+  integer(i4b), intent(in), optional :: parIndex(nParSoil)
   ! internal variables -- vic
   real(wp) :: u, unsaturated, d_unsat_du, ds_dw
   ! internal variables -- prms
   real(wp) :: phi, dphi_dz
   ! internal variables -- topmodel
   real(wp), parameter :: zeta0=3._wp
-  real(wp) :: sigma, zetaCrit, z
+  real(wp) :: sigma, zetaCrit, z, dArea_dCrit, n, nOverPow
   ! derivatives
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   integer(i4b)                           :: iState      ! state index  
@@ -56,6 +59,14 @@ contains
 
   ! Clear the inactive state columns when reusing the derivative workspace.
   if(comp_dflux) dfx_dS(:)%SATAREA = 0._wp
+
+  if(present(parIndex))then
+    if(SMODL%iQSURF/=iopt_tmdl_param) error stop "QSATEXCESS_DIFF: parameter partials require TOPMODEL"
+    if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "QSATEXCESS_DIFF: missing parameter workspace"
+    if(minval(parIndex([iLogLamb,iQbPowr,iMaxWatr2]))<1 .or. &
+       maxval(parIndex)>size(fuseStruct%adj%df_dPar)) error stop "QSATEXCESS_DIFF: invalid soil map"
+    fuseStruct%adj%df_dPar(:)%SATAREA = 0._wp
+  endif
 
   ! saturated area method
   SELECT CASE(SMODL%iQSURF)
@@ -129,6 +140,21 @@ contains
       z = max(0._wp,zetaCrit-zeta0)/sigma
       M_FLUX%SATAREA = exp(-z**2)
 
+      if(present(parIndex))then
+        ! At fixed WATR_2, LOGLAMB changes both the threshold and the Weibull
+        ! scale. QB_POWR changes the threshold directly and through POWLAMB.
+        n = MPARAM%QB_POWR
+        nOverPow = n/DPARAM%POWLAMB
+        dArea_dCrit = -2._wp*z*M_FLUX%SATAREA/sigma
+        associate(df => fuseStruct%adj%df_dPar)
+          df(parIndex(iLogLamb))%SATAREA = dArea_dCrit * &
+              (nOverPow*fuseStruct%par%dPowLamb_dLogLamb - 2._wp*z/sqrt(pi))
+          df(parIndex(iQbPowr))%SATAREA = dArea_dCrit * &
+              (zetaCrit/n + nOverPow*fuseStruct%par%dPowLamb_dQbPowr)
+          df(parIndex(iMaxWatr2))%SATAREA = dArea_dCrit*n/MPARAM%MAXWATR_2
+        end associate
+      endif
+
       if(comp_dflux)then
         ds_dw = 2._wp*MPARAM%QB_POWR*z*M_FLUX%SATAREA/sigma/w
         do iState=1,nState
@@ -153,6 +179,9 @@ contains
   ! ------------------------------
   M_FLUX%QSURF = M_FLUX%EFF_PPT * M_FLUX%SATAREA
   if(comp_dflux) dfx_dS(:)%QSURF = M_FLUX%EFF_PPT * dfx_dS(:)%SATAREA
+
+  ! Hold effective precipitation fixed. Its snow sensitivities belong to the caller.
+  if(present(parIndex)) fuseStruct%adj%df_dPar(:)%QSURF = M_FLUX%EFF_PPT * fuseStruct%adj%df_dPar(:)%SATAREA
 
   end associate  ! end association with variables in the data structures
   END SUBROUTINE QSATEXCESS_DIFF

@@ -6,7 +6,7 @@ module PAR_DERIVE_module
   implicit none
   
   private
-  public :: PAR_DERIVE, soilParDeriv
+  public :: PAR_DERIVE, soilParDeriv, soilParIndex
 
   ! Locations in the soil parameter map, independent of the model parameter order.
   integer(i4b), parameter, public :: nParSoil=10
@@ -48,6 +48,8 @@ contains
   ierr=0
   message='par_derive/'
   
+  parStruct%dPowLamb_dLogLamb = 0._wp
+  parStruct%dPowLamb_dQbPowr  = 0._wp
   CALL BUCKETSIZE()        ! compute bucket size
   IF (SMODL%iQBSAT == iopt_direct_qbs .AND. SMODL%iQSURF /= iopt_tmdl_param) THEN
     ! Neither flux uses the index distribution. Clear values from earlier calls.
@@ -60,7 +62,8 @@ contains
     ! Record the prescribed Weibull shape in the output and working parameters.
     MPARAM%TISHAPE = 2._wp
     parStruct%param_adjust%TISHAPE = MPARAM%TISHAPE
-    DPARAM%POWLAMB = meanTiWeibull(MPARAM%LOGLAMB, MPARAM%QB_POWR)
+    call meanTiWeibull(MPARAM%LOGLAMB, MPARAM%QB_POWR, DPARAM%POWLAMB, &
+                       parStruct%dPowLamb_dLogLamb, parStruct%dPowLamb_dQbPowr)
     DPARAM%MAXPOW  = 0._wp  ! unused for the unbounded Weibull distribution
   ELSE
     CALL MEAN_TIPOW()      ! mean of the power-transformed topo index
@@ -74,29 +77,33 @@ contains
   END SUBROUTINE PAR_DERIVE
 
   ! Mean of exp(zeta/n) for a shifted Weibull log index with shape 2.
-  pure real(wp) function meanTiWeibull(logLamb,n) result(powLamb)
+  pure subroutine meanTiWeibull(logLamb,n,powLamb,dPow_dLogLamb,dPow_dn)
     use multiconst, only: pi
     real(wp), intent(in) :: logLamb, n
-    real(wp) :: xi
+    real(wp), intent(out) :: powLamb, dPow_dLogLamb, dPow_dn
+    real(wp) :: xi, scale, expXi, erfcXi, dPsi
 
     xi = (logLamb-3._wp)/(n*sqrt(pi))
-    powLamb = exp(3._wp/n)*(1._wp + sqrt(pi)*xi*exp(xi**2)*erfc(-xi))
-  end function meanTiWeibull
+    scale = exp(3._wp/n)
+    expXi = exp(xi**2)
+    erfcXi = erfc(-xi)
+    powLamb = scale*(1._wp + sqrt(pi)*xi*expXi*erfcXi)
 
-  ! Partial derivatives of the derived coefficients for the two-store model.
-  subroutine soilParDeriv(parStruct, listParam, parIndex, dMaxTens1_dPar, dQbsat_dPar, ierr, message)
+    ! Differentiate both the location factor and Psi, without dividing by xi.
+    dPsi = sqrt(pi)*(1._wp+2._wp*xi**2)*expXi*erfcXi + 2._wp*xi
+    dPow_dLogLamb = scale*dPsi/(n*sqrt(pi))
+    dPow_dn = -(3._wp*powLamb/n + scale*dPsi*xi)/n
+  end subroutine meanTiWeibull
+
+  ! Map active soil parameters independently of the flux derivatives requested.
+  subroutine soilParIndex(listParam, parIndex, ierr, message)
     use multiparam_types, only: par_id
     use model_defn, only: SMODL
-    use model_defnames, only: iopt_direct_qbs, iopt_unlimpow_2, iopt_arno_x_vic, iopt_prms_varnt, &
-                               iopt_tmdl_param
-    implicit none
-
-    type(fuse_param), intent(in)  :: parStruct
-    type(par_id),     intent(in)  :: listParam(:)
-    integer(i4b),     intent(out) :: parIndex(nParSoil)
-    real(wp),         intent(out) :: dMaxTens1_dPar(size(listParam)), dQbsat_dPar(size(listParam))
-    integer(i4b),     intent(out) :: ierr
-    character(*),     intent(out) :: message
+    use model_defnames, only: iopt_direct_qbs, iopt_topmodel_q, iopt_unlimpow_2, &
+                               iopt_arno_x_vic, iopt_prms_varnt, iopt_tmdl_param
+    type(par_id), intent(in) :: listParam(:)
+    integer(i4b), intent(out) :: parIndex(nParSoil), ierr
+    character(*), intent(out) :: message
 
     character(9), parameter :: parName(nParSoil) = [character(9) :: &
       'MAXWATR_1', 'MAXWATR_2', 'FRACTEN', 'AXV_BEXP', 'PERCRTE', 'PERCEXP', 'BASERTE', 'QB_POWR', &
@@ -105,13 +112,12 @@ contains
     integer(i4b) :: iPar
 
     ierr=0
-    message='soilParDeriv/'
+    message='soilParIndex/'
     parIndex=0
-    dMaxTens1_dPar=0._wp
-    dQbsat_dPar=0._wp
 
-    if (SMODL%iARCH2/=iopt_unlimpow_2 .or. SMODL%iQBSAT/=iopt_direct_qbs) then
-      ierr=20; message=trim(message)//'expected unlimpow_2 with direct_qbs'; return
+    if (SMODL%iARCH2/=iopt_unlimpow_2 .or. &
+        (SMODL%iQBSAT/=iopt_direct_qbs .and. SMODL%iQBSAT/=iopt_topmodel_q)) then
+      ierr=20; message=trim(message)//'unsupported groundwater option'; return
     endif
 
     ! Inactive parameters have index zero, even when supplied in listParam.
@@ -125,6 +131,8 @@ contains
         ierr=20; message=trim(message)//'unknown surface runoff option'; return
     end select
 
+    if (SMODL%iQBSAT==iopt_topmodel_q) active(iLogLamb)=.true.
+
     do iPar=1,nParSoil
       if (.not.active(iPar)) cycle
       if (count(listParam%parname==parName(iPar))/=1) then
@@ -132,6 +140,30 @@ contains
       endif
       parIndex(iPar)=findloc(listParam%parname,parName(iPar),dim=1)
     enddo
+
+  end subroutine soilParIndex
+
+  ! Partial derivatives of the derived coefficients for the two-store model.
+  subroutine soilParDeriv(parStruct, listParam, parIndex, dMaxTens1_dPar, dQbsat_dPar, ierr, message)
+    use multiparam_types, only: par_id
+    use model_defn, only: SMODL
+    use model_defnames, only: iopt_direct_qbs
+    implicit none
+
+    type(fuse_param), intent(in)  :: parStruct
+    type(par_id),     intent(in)  :: listParam(:)
+    integer(i4b),     intent(out) :: parIndex(nParSoil)
+    real(wp),         intent(out) :: dMaxTens1_dPar(size(listParam)), dQbsat_dPar(size(listParam))
+    integer(i4b),     intent(out) :: ierr
+    character(*),     intent(out) :: message
+
+    dMaxTens1_dPar=0._wp
+    dQbsat_dPar=0._wp
+    call soilParIndex(listParam,parIndex,ierr,message)
+    if (ierr/=0) return
+    if (SMODL%iQBSAT/=iopt_direct_qbs) then
+      ierr=20; message='soilParDeriv/expected direct_qbs'; return
+    endif
 
     ! MAXTENS_1 = FRACTEN * MAXWATR_1
     dMaxTens1_dPar(parIndex(iFracTen))  = parStruct%param_adjust%MAXWATR_1

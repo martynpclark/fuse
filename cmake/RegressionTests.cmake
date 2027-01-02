@@ -66,6 +66,8 @@ fuse_add_unit_test(constitutive_boundary_unit
 # reference. Its test controls are visible only in this target's module path.
 fuse_add_unit_test(solver_diagnostics_unit test/regression/solver_diagnostics_rhs.f90)
 fuse_add_unit_test(zero_storage_unit)
+fuse_add_unit_test(topmodel_runoff_unit)
+set_tests_properties(topmodel_runoff_unit PROPERTIES PASS_REGULAR_EXPRESSION "topmodel_runoff_unit PASS")
 fuse_add_unit_test(state_jacobian_unit)
 set_tests_properties(state_jacobian_unit PROPERTIES PASS_REGULAR_EXPRESSION "state_jacobian_unit PASS")
 

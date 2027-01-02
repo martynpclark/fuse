@@ -69,6 +69,8 @@ module work_types
    type(parinfo)                       :: param_meta     ! metadata on model parameters
    type(paradj)                        :: param_adjust   ! adjustable model parametrs
    type(pardvd)                        :: param_derive   ! derived model parameters
+   ! Partial derivatives of the mean power-transformed topographic index.
+   real(wp) :: dPowLamb_dLogLamb=0._wp, dPowLamb_dQbPowr=0._wp
  end type fuse_param
 
  ! numerix structure (linear algebra, ...)
