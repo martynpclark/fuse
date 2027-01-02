@@ -161,16 +161,29 @@ contains
     dQbsat_dPar=0._wp
     call soilParIndex(listParam,parIndex,ierr,message)
     if (ierr/=0) return
-    if (SMODL%iQBSAT/=iopt_direct_qbs) then
-      ierr=20; message='soilParDeriv/expected direct_qbs'; return
-    endif
 
     ! MAXTENS_1 = FRACTEN * MAXWATR_1
     dMaxTens1_dPar(parIndex(iFracTen))  = parStruct%param_adjust%MAXWATR_1
     dMaxTens1_dPar(parIndex(iMaxWatr1)) = parStruct%param_adjust%FRACTEN
 
-    ! QBSAT = BASERTE
-    dQbsat_dPar(parIndex(iBaseRte)) = 1._wp
+    ! With direct baseflow BASERTE is the reference rate itself.
+    if (SMODL%iQBSAT==iopt_direct_qbs) then
+      dQbsat_dPar(parIndex(iBaseRte)) = 1._wp
+      return
+    endif
+
+    ! Derived reference rate. Reuse the Weibull moment partials from par_derive.
+    associate(q0 => parStruct%param_derive%QBSAT, powLamb => parStruct%param_derive%POWLAMB, &
+              n => parStruct%param_adjust%QB_POWR, ws => parStruct%param_adjust%MAXWATR_2)
+      if (powLamb<=0._wp .or. n<1._wp .or. ws<=0._wp) then
+        ierr=20; message='soilParDeriv/invalid TOPMODEL coefficients'; return
+      endif
+      ! Differentiate the product directly so that BASERTE may be zero.
+      dQbsat_dPar(parIndex(iBaseRte))  = ((ws/1000._wp)/n)/(powLamb**n)
+      dQbsat_dPar(parIndex(iMaxWatr2)) = q0/ws
+      dQbsat_dPar(parIndex(iLogLamb))  = -q0*n*parStruct%dPowLamb_dLogLamb/powLamb
+      dQbsat_dPar(parIndex(iQbPowr))   = -q0*(1._wp/n + log(powLamb) + n*parStruct%dPowLamb_dQbPowr/powLamb)
+    end associate
 
   end subroutine soilParDeriv
 

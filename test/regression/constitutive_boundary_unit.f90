@@ -780,10 +780,10 @@ contains
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
     call require(ierr/=0,'missing LOGLAMB')
     SMODL%iQSURF=iopt_arno_x_vic
-    listParam(9)%parname='RFERR_MLT'
+    listParam(9)%parname='AXV_BEXP'
     SMODL%iQBSAT=iopt_topmodel_q
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
-    call require(ierr/=0,'TOPMODEL requires its own QBSAT derivatives')
+    call require(ierr/=0,'missing LOGLAMB for derived QBSAT with VIC runoff')
     print *, 'PASS: soil parameter map and derived coefficient partials'
   end subroutine checkSoilParDeriv
 

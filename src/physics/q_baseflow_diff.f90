@@ -8,7 +8,7 @@ module Q_BASEFLOW_DIFF_module
 contains
 
 
-  SUBROUTINE Q_BASEFLOW_DIFF(fuseStruct, want_dflux)
+  SUBROUTINE Q_BASEFLOW_DIFF(fuseStruct, want_dflux, parIndex, dQbsat_dPar)
   ! ---------------------------------------------------------------------------------------
   ! Creator:
   ! --------
@@ -22,16 +22,20 @@ contains
   USE nrtype                                            ! variable types, etc.
   USE work_types, only: fuse_work                       ! fuse work type
   USE model_defn                                        ! model definition structure
+  use par_derive_module, only: nParSoil, iQbPowr, iMaxWatr2
   use smoothers, only: smooth_power, power_eps
   USE model_defnames
   IMPLICIT NONE
   ! input-output
   type(fuse_work), intent(inout)         :: fuseStruct  ! fuse work structure
   logical(lgt), intent(in), optional     :: want_dflux  ! if we want flux derivatives
+  ! Supply both outputs of soilParDeriv to request fixed-storage parameter partials.
+  integer(i4b), intent(in), optional :: parIndex(nParSoil)
+  real(wp), intent(in), optional :: dQbsat_dPar(:)
   ! derivatives
   logical(lgt)                           :: comp_dflux  ! flag to compute flux derivatives
   integer(i4b)                           :: iState      ! state index
-  real(wp)                               :: phi, dphi_dx
+  real(wp)                               :: phi, dphi_dx, dphi_dp
   real(wp)                               :: dqb_dw      ! derivative in baseflow flux w.r.t. water store
   ! -------------------------------------------------------------------------------------------------
   ! associate variables with elements of data structure
@@ -47,6 +51,15 @@ contains
   comp_dflux = .false.; if(present(want_dflux)) comp_dflux = want_dflux
 
   ! ---------------------------------------------------------------------------------------
+  if(present(parIndex).neqv.present(dQbsat_dPar)) error stop "q_baseflow: incomplete parameter request"
+  if(present(parIndex))then
+    if(SMODL%iARCH2/=iopt_unlimpow_2) error stop "q_baseflow: parameter partials require unlimpow_2"
+    if(.not.allocated(fuseStruct%adj%df_dPar)) error stop "q_baseflow: missing parameter workspace"
+    if(size(dQbsat_dPar)/=size(fuseStruct%adj%df_dPar)) error stop "q_baseflow: parameter size mismatch"
+    if(min(parIndex(iQbPowr),parIndex(iMaxWatr2))<1 .or. &
+       maxval(parIndex)>size(dQbsat_dPar)) error stop "q_baseflow: invalid soil map"
+  endif
+
   SELECT CASE(SMODL%iARCH2)
    
    ! --------------------------------------------------------------------------------------
@@ -67,7 +80,18 @@ contains
     associate(qbsat=>DPARAM%QBSAT, w=>TSTATE%WATR_2, ws=>MPARAM%MAXWATR_2, p=>MPARAM%QB_POWR)
  
     ! ----- compute flux ------------------------------------------------------------------
-    call smooth_power(w/ws, p, power_eps, phi, dphi_dx)
+    if(present(parIndex))then
+      call smooth_power(w/ws, p, power_eps, phi, dphi_dx, dphi_dp)
+      ! Start with the reference-rate contribution in every column. Add the
+      ! explicit exponent and storage-ratio terms at fixed physical storage.
+      associate(df => fuseStruct%adj%df_dPar, ip => parIndex(iQbPowr), iw => parIndex(iMaxWatr2))
+        df(:)%QBASE_2 = phi*dQbsat_dPar
+        df(ip)%QBASE_2 = df(ip)%QBASE_2 + qbsat*dphi_dp
+        df(iw)%QBASE_2 = df(iw)%QBASE_2 - qbsat*dphi_dx*(w/ws)/ws
+      end associate
+    else
+      call smooth_power(w/ws, p, power_eps, phi, dphi_dx)
+    endif
     M_FLUX%QBASE_2 = qbsat*phi
     if(comp_dflux) dqb_dw = qbsat*dphi_dx/ws
 

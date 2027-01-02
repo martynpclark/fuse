@@ -68,6 +68,8 @@ fuse_add_unit_test(solver_diagnostics_unit test/regression/solver_diagnostics_rh
 fuse_add_unit_test(zero_storage_unit)
 fuse_add_unit_test(topmodel_runoff_unit)
 set_tests_properties(topmodel_runoff_unit PROPERTIES PASS_REGULAR_EXPRESSION "topmodel_runoff_unit PASS")
+fuse_add_unit_test(topmodel_baseflow_unit)
+set_tests_properties(topmodel_baseflow_unit PROPERTIES PASS_REGULAR_EXPRESSION "topmodel_baseflow_unit PASS")
 fuse_add_unit_test(state_jacobian_unit)
 set_tests_properties(state_jacobian_unit PROPERTIES PASS_REGULAR_EXPRESSION "state_jacobian_unit PASS")
 
