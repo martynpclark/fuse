@@ -86,6 +86,8 @@ fuse_add_unit_test(soil_capacity_unit)
 set_tests_properties(soil_capacity_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_capacity_unit PASS")
 fuse_add_unit_test(soil_reference_unit test/regression/weibull_reference.f90)
 set_tests_properties(soil_reference_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_reference_unit PASS")
+fuse_add_unit_test(soil_storage_unit)
+set_tests_properties(soil_storage_unit PROPERTIES PASS_REGULAR_EXPRESSION "soil_storage_unit PASS")
 fuse_add_unit_test(state_jacobian_unit)
 set_tests_properties(state_jacobian_unit PROPERTIES PASS_REGULAR_EXPRESSION "state_jacobian_unit PASS")
 

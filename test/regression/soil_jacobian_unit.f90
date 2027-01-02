@@ -9,6 +9,7 @@ program soil_jacobian_unit
     iopt_topmodel_q,iopt_onestate_1,iopt_unlimpow_2,iopt_perc_w2sat,iopt_sequential,iopt_intflwnone
   use multiparam, only: MPARAM
   use multiparam_types, only: par_id
+  use multistate_types, only: statev
   use work_types, only: fuse_work
   use assign_stt_module, only: assign_stt
   use par_derive_module, only: par_derive
@@ -92,6 +93,7 @@ contains
     real(wp), intent(out) :: a(ny,0:nx)
     logical, intent(in) :: prepare
     type(soilInputPartials) :: inputs
+    type(statev) :: storageS(2),storageP(np)
     real(wp) :: g(2),jac(2,2),ds(2)
     integer(i4b) :: ierr
     character(256) :: message
@@ -116,7 +118,10 @@ contains
     endif
     work%step%flux%EFF_PPT=x(13)
     work%step%force%PET=x(14)
-    call evaluate_soil(work,x(1:2),g,jac,par,inputs,ds)
+    call evaluate_soil(work,x(1:2),g,jac,par,inputs,ds,storageS,storageP)
+    if(any(storageS%WATR_1/=[1._wp,0._wp]).or.any(storageS%WATR_2/=[0._wp,1._wp])) error stop 'storage states'
+    if(storageP(3)%TENS_1/=merge(x(3),0._wp,x(1)>x(3)*x(5)).or. &
+       storageP(3)%TENS_2/=merge(x(4),0._wp,x(2)>x(4)*x(5))) error stop 'storage FRACTEN'
     associate(f=>work%step%flux,s=>work%adj%df_dS,p=>work%adj%df_dPar)
       a(:,0)=[f%SATAREA,f%QSURF,f%EVAP_1,f%QPERC_12,f%QBASE_2,f%OFLOW_1,g,f%QSURF+f%OFLOW_1+f%QBASE_2]
       a(1:6,1:2)=transpose(reshape([s%SATAREA,s%QSURF,s%EVAP_1,s%QPERC_12,s%QBASE_2,s%OFLOW_1],[2,6]))

@@ -1,6 +1,7 @@
 module soil_evaluate_module
   use nrtype, only: wp
   use soil_partials_module, only: soilParPartials, soilInputPartials, prepareSoilPartials, iEffPpt, iPet
+  use multistate_types, only: STATEV
   use work_types, only: fuse_work
   use xtry_2_str_module, only: XTRY_2_STR
   use mod_derivs_diff_module, only: MOD_DERIVS_DIFF
@@ -17,7 +18,7 @@ contains
   ! Time integration, evaluation counters and acceptance belong to the caller.
   ! Prepare par once per parameter set. Request par, inputs and jac independently.
   ! Runoff is instantaneous supply to routing, before convolution.
-  subroutine evaluate_soil(work, x, g, jac, par, inputs, dRunoff_dS)
+  subroutine evaluate_soil(work, x, g, jac, par, inputs, dRunoff_dS, dState_dS, dState_dPar)
     type(fuse_work), intent(inout) :: work
     real(wp), intent(in) :: x(:)
     real(wp), intent(out) :: g(:)
@@ -27,10 +28,19 @@ contains
     type(soilInputPartials), optional, intent(out) :: inputs
     real(wp), optional, intent(out) :: dRunoff_dS(:)
 
+    type(STATEV), optional, intent(out) :: dState_dS(:),dState_dPar(:)
+
     if(present(dRunoff_dS))then
       if(.not.present(jac).or.size(dRunoff_dS)/=size(x)) error stop 'evaluate_soil: runoff state partials require jac'
     endif
-    call XTRY_2_STR(x, work%step%state1)
+    ! Storage partials are independent of the flux Jacobian request.
+    if(present(dState_dPar))then
+      if(.not.present(par)) error stop 'evaluate_soil: storage parameter partials require par'
+      if(.not.allocated(par%dCap_dPar)) error stop 'evaluate_soil: unprepared capacities'
+      call XTRY_2_STR(x,work%step%state1,work%par%param_derive,dState_dS,dState_dPar,par%dCap_dPar)
+    else
+      call XTRY_2_STR(x,work%step%state1,work%par%param_derive,dState_dS)
+    endif
     call MOD_DERIVS_DIFF(work,g,jac,par,inputs)
     if(present(dRunoff_dS))then
       associate(df=>work%adj%df_dS)
