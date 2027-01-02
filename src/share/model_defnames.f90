@@ -89,6 +89,27 @@ pure integer(i4b) function lowerDrainage(arch2) result(law)
   end select
 end function lowerDrainage
 
+! MAXWATR_2 sets a physical limit only for finite storage. The reference
+! scale still enters drainage, initialization and diagnostic reconstruction.
+pure integer(i4b) function lowerStorageRole(arch2) result(role)
+  integer(i4b), intent(in) :: arch2
+  select case(arch2)
+  case(iopt_tens2pll_2,iopt_fixedsiz_2)
+    role=storageFinite
+  case(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2)
+    role=storageReference
+  case default
+    role=0
+  end select
+end function lowerStorageRole
+
+pure logical function lowerEvaporates(arch1,arch2)
+  integer(i4b), intent(in) :: arch1,arch2
+  ! Evaporation is limited to two tension stores. Both are upper stores
+  ! for tension2_1. A groundwater reference scale supplies no root zone.
+  lowerEvaporates=arch1/=iopt_tension2_1.and.lowerStorageRole(arch2)==storageFinite
+end function lowerEvaporates
+
 ! Resolve a complete soil decision tuple without consulting global SMODL.
 ! A pending model is structurally valid. Preserve the existing activation
 ! gates and rejection messages. No new physics is enabled by this translation.
@@ -105,25 +126,22 @@ pure subroutine resolveLowerLayer(model,lower,status,reason,partition)
   call classifySoil(model,status,reason)
   if(status==soilRejected) return
 
+  lower%storageRole=lowerStorageRole(model%iARCH2)
   lower%stateLayout=lowerLayout(model%iARCH2)
   lower%drainageLaw=lowerDrainage(model%iARCH2)
   select case(model%iARCH2)
   case(iopt_tens2pll_2)
-    lower%storageRole=storageFinite
     lower%referenceRate=rateParallel
   case(iopt_fixedsiz_2)
-    lower%storageRole=storageFinite
     lower%referenceRate=rateSpecified
   case(iopt_unlimfrc_2)
-    lower%storageRole=storageReference
     lower%referenceRate=rateLinear
   case(iopt_unlimpow_2)
-    lower%storageRole=storageReference
     lower%referenceRate=merge(rateSpecified,rateTopography,model%iQBSAT==iopt_direct_qbs)
   end select
 
   ! The evaporation schemes draw from at most two tension stores.
-  lower%allowEvaporation=lower%storageRole==storageFinite.and.model%iARCH1/=iopt_tension2_1
+  lower%allowEvaporation=lowerEvaporates(model%iARCH1,model%iARCH2)
   ! Linear drainage can still use a fitted transmissivity exponent for runoff.
   lower%requiresTopoIndex=model%iQSURF==iopt_tmdl_param.or.lower%referenceRate==rateTopography
 
@@ -154,7 +172,7 @@ pure logical function sac_percolation_compatible(arch2) result(compatible)
 ! SAC lower-zone demand requires a finite physical storage capacity.
 ! MAXWATR_2 is only a reference scale for unlimited groundwater.
 integer(I4B), intent(in) :: arch2
-compatible = (arch2 == iopt_tens2pll_2 .or. arch2 == iopt_fixedsiz_2)
+compatible = lowerStorageRole(arch2)==storageFinite
 end function sac_percolation_compatible
 
 ! Called before state assignment by the driver and before soil derivative requests.

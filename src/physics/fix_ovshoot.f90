@@ -142,14 +142,15 @@ contains
        ! MPARAM%MAXWATR_2 is just a scaling parameter, but don't allow stupid values
        lower(ISTT) = -MPARAM%MAXWATR_2*10._wp
       ENDIF
-      ! *** SET UPPER LIMITS ***
-      IF (SMODL%iARCH2.EQ.iopt_tens2pll_2 .OR. SMODL%iARCH2.EQ.iopt_fixedsiz_2) THEN
-       ! cannot exceed capacity
-       upper(ISTT) = MPARAM%MAXWATR_2
-      ELSE
-       ! unlimited storage, but make sure the values are still sensible
-       upper(ISTT) = MPARAM%MAXWATR_2*1000._wp
-      ENDIF
+      select case(lowerStorageRole(SMODL%iARCH2))
+      case(storageFinite)
+        upper(ISTT) = MPARAM%MAXWATR_2
+      case(storageReference)
+        ! Numerical guard for solver trials only. Never use it for overflow.
+        upper(ISTT) = MPARAM%MAXWATR_2*1000._wp
+      case default
+        error stop 'get_bounds: unknown lower storage role'
+      end select
    END SELECT
   END DO ! (loop through states)
   end associate  ! end association with variables in the data structures

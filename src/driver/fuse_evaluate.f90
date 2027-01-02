@@ -631,7 +631,7 @@ MODULE fuse_evaluate_module
     ! -----------------------------------------------------------------------------------
     
     ! convert to data structures
-    call XTRY_2_STR(work%num%x1, work%step%state1)
+    call XTRY_2_STR(work%num%x1, work%step%state1, work%par%param_derive)
 
     ! write back to 3D data structures
     domain%state(iSpat1,iSpat2,sub_idx+1) = work%step%state1

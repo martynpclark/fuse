@@ -328,7 +328,7 @@ module implicit_solve_module
  endif
 
  ! put state vector into the fuse data structure
- call XTRY_2_STR(x0, fuseStruct%step%state0)
+ call XTRY_2_STR(x0, fuseStruct%step%state0, fuseStruct%par%param_derive)
 
  ! initialize state vector
  x_try  = x0
@@ -559,8 +559,8 @@ module implicit_solve_module
    fuseStruct%step%flux = flux_best
 
    ! test bounds violations: if bounds exceeded, then clamp and disaggregate fluxes (conserve mass)
-   call XTRY_2_STR(x0, fuseStruct%step%state0)
-   call XTRY_2_STR(x_try, fuseStruct%step%state1)
+   call XTRY_2_STR(x0, fuseStruct%step%state0, fuseStruct%par%param_derive)
+   call XTRY_2_STR(x_try, fuseStruct%step%state1, fuseStruct%par%param_derive)
    call conserve_clamp(fuseStruct, dt, isClamped)
    call STR_2_XTRY(fuseStruct%step%state1, x_try)
    if (.not. all(ieee_is_finite(x_try))) then
@@ -569,8 +569,8 @@ module implicit_solve_module
    endif
 
    ! update derived states and tendency after the conservative correction
-   call XTRY_2_STR(x_try, fuseStruct%step%state1)
-   call XTRY_2_STR((x_try-x0)/dt, fuseStruct%step%dx_dt)
+   call XTRY_2_STR(x_try, fuseStruct%step%state1, fuseStruct%par%param_derive)
+   call XTRY_2_STR((x_try-x0)/dt, fuseStruct%step%dx_dt, fuseStruct%par%param_derive)
    result%stats%clamped = isClamped
    result%stats%best_merit = phi_best
 

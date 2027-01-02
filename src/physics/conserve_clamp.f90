@@ -33,6 +33,7 @@ module conserve_clamp_module
   LOGICAL(LGT), INTENT(OUT)              :: ERROR_FLAG  ! .TRUE. if extrapolation error
   ! internal
   INTEGER(I4B)                           :: ISTT        ! loop through model states
+  logical :: finiteLower
   REAL(WP)                               :: ERROR_LOSS  ! error (L/T)
   REAL(WP)                               :: TOTAL_LOSS  ! total loss (L/T)
   ! ---------------------------------------------------------------------------------------
@@ -45,6 +46,7 @@ module conserve_clamp_module
    DPARAM => fuseStruct%par%param_derive    &  ! derived model parameters
    ) ! (associate)
   ! ---------------------------------------------------------------------------------------
+  finiteLower=lowerStorageRole(SMODL%iARCH2)==storageFinite
   ERROR_FLAG=.FALSE.   ! initialize with no extrapolation error
   ! ---------------------------------------------------------------------------------------
   ! Empty stores contain exactly zero water.
@@ -118,36 +120,7 @@ module conserve_clamp_module
       M_FLUX%QPERC_12    = M_FLUX%QPERC_12 + (M_FLUX%QPERC_12/TOTAL_LOSS)*ERROR_LOSS
       M_FLUX%QINTF_1     = M_FLUX%QINTF_1  + (M_FLUX%QINTF_1 /TOTAL_LOSS)*ERROR_LOSS
       ESTATE%FREE_1      = 0._wp    ! (correct state)
-      ! correct subsequent states (deal appropriately with percolation)
-      ! NOTE: do this here because only necessary to make corrections if M_FLUX%QPERC_12 changes
-      SELECT CASE(SMODL%iARCH2)
-       CASE(iopt_tens2pll_2) ! tension reservoir plus two parallel tanks
-        ! fix overflow fluxes
-        M_FLUX%TENS2FREE_2 = MAX(0._WP, M_FLUX%QPERC_12*(1._WP-MPARAM%PERCFRAC) - (DPARAM%MAXTENS_2  - BSTATE%TENS_2 )/DT)
-        M_FLUX%OFLOW_2A    = MAX(0._WP, (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP) &
-                                            - (DPARAM%MAXFREE_2A - BSTATE%FREE_2A)/DT)  
-        M_FLUX%OFLOW_2B    = MAX(0._WP, (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP) &
-                                            - (DPARAM%MAXFREE_2B - BSTATE%FREE_2B)/DT)
-        M_FLUX%OFLOW_2     = M_FLUX%OFLOW_2A + M_FLUX%OFLOW_2B
-        ! fix states
-        ESTATE%TENS_2    = BSTATE%TENS_2 + &
-                           (M_FLUX%QPERC_12*(1._WP-MPARAM%PERCFRAC) - M_FLUX%EVAP_2 - M_FLUX%TENS2FREE_2)*DT
-        ESTATE%FREE_2A   = BSTATE%FREE_2A + &
-                           (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP - M_FLUX%QBASE_2A &
-                               - M_FLUX%OFLOW_2A)*DT
-        ESTATE%FREE_2B   = BSTATE%FREE_2B + &
-                           (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP - M_FLUX%QBASE_2B &
-                               - M_FLUX%OFLOW_2B)*DT
-       CASE(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_fixedsiz_2) ! single state
-        ! NOTE: M_FLUX%OFLOW_2 and M_FLUX%EVAP_2 only calculated for 'fixedsiz_2'
-        ! fix overflow
-        IF (SMODL%iARCH2.EQ.iopt_fixedsiz_2) &
-         M_FLUX%OFLOW_2     = MAX(0._WP, M_FLUX%QPERC_12 - (MPARAM%MAXWATR_2 - BSTATE%WATR_2)/DT)
-        ! fix states
-        ESTATE%WATR_2    = BSTATE%WATR_2 + &
-                           (M_FLUX%QPERC_12 - M_FLUX%EVAP_2 - M_FLUX%QBASE_2 - M_FLUX%OFLOW_2)*DT  
-       CASE DEFAULT; stop ' SMODL%iARCH2 must be iopt_tens2pll_2, iopt_unlimfrc_2, iopt_unlimpow_2 or iopt_fixedsiz_2 '
-      END SELECT  ! deal with modified percolation of water to the lower layer
+      call rebuildLower()
       ERROR_FLAG         = .TRUE.
      ENDIF
      IF (ESTATE%FREE_1.GT.DPARAM%MAXFREE_1) THEN            ! too much input
@@ -167,36 +140,7 @@ module conserve_clamp_module
       M_FLUX%QINTF_1     = M_FLUX%QINTF_1  + (M_FLUX%QINTF_1 /TOTAL_LOSS)*ERROR_LOSS
       M_FLUX%QPERC_12    = M_FLUX%QPERC_12 + (M_FLUX%QPERC_12/TOTAL_LOSS)*ERROR_LOSS
       ESTATE%WATR_1      = 0._wp    ! (correct state)
-      ! correct subsequent states (deal appropriately with percolation)
-      ! NOTE: do this here because only necessary to make corrections if M_FLUX%QPERC_12 changes
-      SELECT CASE(SMODL%iARCH2)
-       CASE(iopt_tens2pll_2) ! tension reservoir plus two parallel tanks
-        ! fix overflow fluxes
-        M_FLUX%TENS2FREE_2 = MAX(0._WP, M_FLUX%QPERC_12*(1._WP-MPARAM%PERCFRAC) - (DPARAM%MAXTENS_2  - BSTATE%TENS_2 )/DT)
-        M_FLUX%OFLOW_2A    = MAX(0._WP, (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP) &
-                                            - (DPARAM%MAXFREE_2A - BSTATE%FREE_2A)/DT)  
-        M_FLUX%OFLOW_2B    = MAX(0._WP, (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP) &
-                                            - (DPARAM%MAXFREE_2B - BSTATE%FREE_2B)/DT)
-        M_FLUX%OFLOW_2     = M_FLUX%OFLOW_2A + M_FLUX%OFLOW_2B
-        ! fix states
-        ESTATE%TENS_2    = BSTATE%TENS_2 + &
-                           (M_FLUX%QPERC_12*(1._WP-MPARAM%PERCFRAC) - M_FLUX%EVAP_2 - M_FLUX%TENS2FREE_2)*DT
-        ESTATE%FREE_2A   = BSTATE%FREE_2A + &
-                           (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP - M_FLUX%QBASE_2A &
-                               - M_FLUX%OFLOW_2A)*DT
-        ESTATE%FREE_2B   = BSTATE%FREE_2B + &
-                           (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP - M_FLUX%QBASE_2B &
-                               - M_FLUX%OFLOW_2B)*DT
-       CASE(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_fixedsiz_2) ! single state
-        ! NOTE: M_FLUX%OFLOW_2 and M_FLUX%EVAP_2 only calculated for 'fixedsiz_2'
-        ! fix overflow
-        IF (SMODL%iARCH2.EQ.iopt_fixedsiz_2) &
-         M_FLUX%OFLOW_2     = MAX(0._WP, M_FLUX%QPERC_12 - (MPARAM%MAXWATR_2 - BSTATE%WATR_2)/DT)
-        ! fix states
-        ESTATE%WATR_2    = BSTATE%WATR_2 + &
-                           (M_FLUX%QPERC_12 - M_FLUX%EVAP_2 - M_FLUX%QBASE_2 - M_FLUX%OFLOW_2)*DT
-       CASE DEFAULT; stop ' SMODL%iARCH2 must be iopt_tens2pll_2, iopt_unlimfrc_2, iopt_unlimpow_2 or iopt_fixedsiz_2 '
-      END SELECT  ! deal with modified percolation of water to the lower layer
+      call rebuildLower()
       ERROR_FLAG         = .TRUE.
      ENDIF
      IF (ESTATE%WATR_1.GT.MPARAM%MAXWATR_1) THEN            ! too much input
@@ -277,7 +221,7 @@ module conserve_clamp_module
       ESTATE%WATR_2      = 0._wp   ! (correct state)
       ERROR_FLAG         = .TRUE.
      ENDIF
-     IF (SMODL%iARCH2.EQ.iopt_fixedsiz_2 .AND. ESTATE%WATR_2.GT.MPARAM%MAXWATR_2) THEN
+     IF (finiteLower .AND. ESTATE%WATR_2.GT.MPARAM%MAXWATR_2) THEN
       ERROR_LOSS         = (ESTATE%WATR_2 - MPARAM%MAXWATR_2)/DT 
       M_FLUX%OFLOW_2     = M_FLUX%OFLOW_2 + ERROR_LOSS
       ESTATE%WATR_2      = MPARAM%MAXWATR_2        ! (correct state)
@@ -290,12 +234,49 @@ module conserve_clamp_module
   END DO     ! loop through state variables
   ! ---------------------------------------------------------------------------------------
   ! compute derived fluxes, if necessary
-  IF (SMODL%iARCH2.EQ.iopt_tens2pll_2) THEN ! tension reservoir plus two parallel tanks
+  IF (lowerLayout(SMODL%iARCH2)==layoutParallel) THEN ! tension reservoir plus two parallel tanks
    M_FLUX%QBASE_2 = M_FLUX%QBASE_2A + M_FLUX%QBASE_2B
    M_FLUX%OFLOW_2 = M_FLUX%OFLOW_2A + M_FLUX%OFLOW_2B
   ENDIF
   ! ---------------------------------------------------------------------------------------
   end associate  ! end association with variables in the data structures
+  contains
+
+    ! Conservative fallback following unsuccessful implicit integration.
+    ! If correcting upper-layer withdrawals reduces percolation,
+    ! recompute lower-layer transfers, overflow and storage using
+    ! the corrected percolation rate to conserve water.
+    subroutine rebuildLower()
+      associate(M_FLUX=>fuseStruct%step%flux, BSTATE=>fuseStruct%step%state0, &
+                ESTATE=>fuseStruct%step%state1, MPARAM=>fuseStruct%par%param_adjust, &
+                DPARAM=>fuseStruct%par%param_derive)
+      select case(lowerLayout(SMODL%iARCH2))
+       case(layoutParallel) ! tension reservoir plus two parallel tanks
+        ! fix overflow fluxes
+        M_FLUX%TENS2FREE_2 = MAX(0._WP, M_FLUX%QPERC_12*(1._WP-MPARAM%PERCFRAC) - (DPARAM%MAXTENS_2  - BSTATE%TENS_2 )/DT)
+        M_FLUX%OFLOW_2A    = MAX(0._WP, (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP) &
+                                            - (DPARAM%MAXFREE_2A - BSTATE%FREE_2A)/DT)
+        M_FLUX%OFLOW_2B    = MAX(0._WP, (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP) &
+                                            - (DPARAM%MAXFREE_2B - BSTATE%FREE_2B)/DT)
+        M_FLUX%OFLOW_2     = M_FLUX%OFLOW_2A + M_FLUX%OFLOW_2B
+        ! fix states
+        ESTATE%TENS_2    = BSTATE%TENS_2 + &
+                           (M_FLUX%QPERC_12*(1._WP-MPARAM%PERCFRAC) - M_FLUX%EVAP_2 - M_FLUX%TENS2FREE_2)*DT
+        ESTATE%FREE_2A   = BSTATE%FREE_2A + &
+                           (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP - M_FLUX%QBASE_2A &
+                               - M_FLUX%OFLOW_2A)*DT
+        ESTATE%FREE_2B   = BSTATE%FREE_2B + &
+                           (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP - M_FLUX%QBASE_2B &
+                               - M_FLUX%OFLOW_2B)*DT
+       case(layoutSingle)
+        M_FLUX%OFLOW_2=0._wp
+        if(finiteLower) M_FLUX%OFLOW_2=max(0._wp,M_FLUX%QPERC_12-(MPARAM%MAXWATR_2-BSTATE%WATR_2)/DT)
+        ESTATE%WATR_2=BSTATE%WATR_2+(M_FLUX%QPERC_12-M_FLUX%EVAP_2-M_FLUX%QBASE_2-M_FLUX%OFLOW_2)*DT
+       case default
+        error stop 'conserve_clamp: unknown lower layout'
+      end select
+      end associate
+    end subroutine rebuildLower
   END SUBROUTINE conserve_clamp
 
 end module conserve_clamp_module

@@ -128,8 +128,8 @@ contains
   END SELECT
 
   ! ---------------------------------------------------------------------------------------
-  SELECT CASE(SMODL%iARCH2)
-   CASE(iopt_tens2pll_2) ! tension reservoir plus two parallel tanks
+  SELECT CASE(lowerLayout(SMODL%iARCH2))
+   CASE(layoutParallel) ! tension reservoir plus two parallel tanks
     ! compute flow from tension storage to free storage (mm s-1)
     W_FUNC = SMOOTHER(TSTATE%TENS_2,DPARAM%MAXTENS_2,PSMOOTH)
     M_FLUX%TENS2FREE_2 = W_FUNC * M_FLUX%QPERC_12*(1._WP-MPARAM%PERCFRAC)
@@ -141,19 +141,16 @@ contains
     M_FLUX%OFLOW_2B    = W_FUNC * (M_FLUX%QPERC_12*(MPARAM%PERCFRAC/2._WP) + M_FLUX%TENS2FREE_2/2._WP)
     ! compute total overflow
     M_FLUX%OFLOW_2     = M_FLUX%OFLOW_2A + M_FLUX%OFLOW_2B
-   CASE(iopt_fixedsiz_2)
-    ! no tension store
+   CASE(layoutSingle)
     M_FLUX%TENS2FREE_2 = 0._WP
     M_FLUX%OFLOW_2A    = 0._WP
     M_FLUX%OFLOW_2B    = 0._WP
-    ! compute over-flow of free water
-    W_FUNC = SMOOTHER(TSTATE%WATR_2,MPARAM%MAXWATR_2,PSMOOTH)
-    M_FLUX%OFLOW_2     = W_FUNC * M_FLUX%QPERC_12
-   CASE(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2) ! unlimited size
-    M_FLUX%TENS2FREE_2 = 0._WP
     M_FLUX%OFLOW_2     = 0._WP
-    M_FLUX%OFLOW_2A    = 0._WP
-    M_FLUX%OFLOW_2B    = 0._WP
+    ! Retain the current finite-store weight until the PJ2c.6 comparison.
+    if(lowerStorageRole(SMODL%iARCH2)==storageFinite)then
+      W_FUNC = SMOOTHER(TSTATE%WATR_2,MPARAM%MAXWATR_2,PSMOOTH)
+      M_FLUX%OFLOW_2 = W_FUNC * M_FLUX%QPERC_12
+    endif
    CASE DEFAULT
     print *, "SMODL%iARCH2 must be iopt_tens2pll_2, iopt_unlimfrc_2, iopt_unlimpow_2"
     print *, "  iopt_topmdexp_2, or iopt_fixedsiz_2"

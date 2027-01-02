@@ -38,16 +38,14 @@ contains
     endif
     if(present(inputs)) inputs%dEvap2=0._wp
     fuseStruct%step%flux%EVAP_2=0._wp
-    ! For tension2_1 both evaporating stores are in the upper layer.
-    if(SMODL%iARCH1==iopt_tension2_1) return
+    if(lowerStorageRole(SMODL%iARCH2)==0) error stop 'evap_lower: unknown lower architecture'
+    if(.not.lowerEvaporates(SMODL%iARCH1,SMODL%iARCH2)) return
     associate(s=>fuseStruct%step%state1,q=>fuseStruct%step%flux,c=>fuseStruct%par%param_derive)
-      select case(SMODL%iARCH2)
-      case(iopt_unlimfrc_2,iopt_unlimpow_2,iopt_topmdexp_2)
-        return
-      case(iopt_tens2pll_2)
+      select case(lowerLayout(SMODL%iARCH2))
+      case(layoutParallel)
         id=iopt_TENS_2
         capped=.false.
-      case(iopt_fixedsiz_2)
+      case(layoutSingle)
         id=iopt_WATR_2
         ! XTRY_2_STR uses the tension branch at equality. Above capacity
         ! TENS_2/MAXTENS_2 is identically one, so both partials cancel.

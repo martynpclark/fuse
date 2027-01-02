@@ -1,5 +1,5 @@
 ! Serial adapter for the differentiable two-store structure.
-! SMODL, CSTATE and DPARAM (used by XTRY_2_STR) stay fixed during a solve.
+! SMODL and CSTATE stay fixed during a solve. Storage scales belong to each cell.
 module cvodes_soil_module
   use iso_c_binding
   use ieee_arithmetic, only: ieee_is_finite
@@ -178,7 +178,7 @@ contains
       associate(r=>result(i),w=>ctx(i)%trial)
         call reset_soil_trial(ctx(i)%base,w)
         call evaluate_soil(w,x(:,i),g)
-        call XTRY_2_STR(start,r%state0)
+        call XTRY_2_STR(start,r%state0,w%par%param_derive)
         r%state1=w%step%state1
         r%dx_dt=w%step%dx_dt  ! endpoint tendencies
         r%flux=w%step%flux    ! retain endpoint SATAREA (fraction)
