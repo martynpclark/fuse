@@ -139,11 +139,8 @@ contains
     if((par%param_derive%POWLAMB>0._wp).neqv.topo) call fail('topographic index dependency')
     allocate(dtens(numPar),dq0(numPar))
     call soilParDeriv(par,list,idx,dtens,dq0,ierr,message)
-    if(status==soilPending)then
-      if(ierr==0.or.any(idx/=0).or.any(dtens/=0._wp).or.any(dq0/=0._wp)) call fail('pending derivatives')
-    else
-      if(ierr/=0.or.any(idx/=expected)) call fail('active derivatives')
-    endif
+    ! Derived coefficients are now available for pending architectures too.
+    if(ierr/=0.or.any(idx/=expected)) call fail('derived parameter map')
   end subroutine checkModel
 
   subroutine fail(reason)

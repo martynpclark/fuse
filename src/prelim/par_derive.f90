@@ -6,7 +6,7 @@ module PAR_DERIVE_module
   implicit none
   
   private
-  public :: PAR_DERIVE, soilParDeriv, soilParIndex, soilCapacityDeriv
+  public :: PAR_DERIVE, soilParDeriv, soilParIndex, soilCapacityDeriv, soilReferenceDeriv
 
   ! First dimension follows listParam, so each capacity gradient is contiguous.
   integer(i4b), parameter, public :: nSoilCap=8
@@ -255,47 +255,93 @@ contains
 
   subroutine soilParDerivFull(parStruct,listParam,parIndex,dCap,dQbsat_dPar,ierr,message)
     use multiparam_types, only: par_id
-    use model_defn, only: SMODL
-    use model_defnames, only: iopt_direct_qbs, classifySoil, soilActive
     type(fuse_param), intent(in) :: parStruct
     type(par_id), intent(in) :: listParam(:)
     integer(i4b), intent(out) :: parIndex(nParSoil),ierr
     real(wp), intent(out) :: dCap(:,:),dQbsat_dPar(size(listParam))
     character(*), intent(out) :: message
-    integer(i4b) :: status
+    real(wp) :: dPow(size(listParam))
+
+    call soilReferenceDeriv(parStruct,listParam,parIndex,dCap,dPow,dQbsat_dPar,ierr,message)
+  end subroutine soilParDerivFull
+
+  ! After differentiable par_derive, assemble the gradients once for this
+  ! parameter set. Availability of derived quantities does not enable fluxes.
+  subroutine soilReferenceDeriv(parStruct,listParam,parIndex,dCap,dPow,dQ0,ierr,message)
+    use multiparam_types, only: par_id
+    use model_defn, only: SMODL
+    use model_defnames, only: iopt_tens2pll_2, iopt_unlimfrc_2, iopt_fixedsiz_2, &
+                               iopt_unlimpow_2, iopt_direct_qbs
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    type(fuse_param), intent(in) :: parStruct
+    type(par_id), intent(in) :: listParam(:)
+    integer(i4b), intent(out) :: parIndex(nParSoil),ierr
+    real(wp), intent(out) :: dCap(:,:),dPow(:),dQ0(:)
+    character(*), intent(out) :: message
+    integer(i4b) :: iw,ia,ib,il,iexp
+    real(wp) :: n,meanPower
 
     parIndex=0
     dCap=0._wp
-    dQbsat_dPar=0._wp
-    ! Reference rate partials and production fluxes are still restricted.
-    call classifySoil(SMODL,status)
-    if (status/=soilActive) then
+    dPow=0._wp
+    dQ0=0._wp
+    if (size(dPow)/=size(listParam).or.size(dQ0)/=size(listParam)) then
       ierr=20
-      message='soilParDeriv/unsupported soil structure'
+      message='soilReferenceDeriv/expected one derivative per parameter'
       return
     endif
+    ! Also checks structural compatibility and the active parameter map.
     call soilCapacityDeriv(parStruct,listParam,parIndex,dCap,ierr,message)
     if (ierr/=0) return
-
-    ! With direct baseflow BASERTE is the reference rate itself.
-    if (SMODL%iQBSAT==iopt_direct_qbs) then
-      dQbsat_dPar(parIndex(iBaseRte)) = 1._wp
-      return
-    endif
-
-    ! Derived reference rate. Reuse the Weibull moment partials from par_derive.
-    associate(q0 => parStruct%param_derive%QBSAT, powLamb => parStruct%param_derive%POWLAMB, &
-              n => parStruct%param_adjust%QB_POWR, ws => parStruct%param_adjust%MAXWATR_2)
-      if (powLamb<=0._wp .or. n<1._wp .or. ws<=0._wp) then
-        ierr=20; message='soilParDeriv/invalid TOPMODEL coefficients'; return
+    iw=parIndex(iMaxWatr2)
+    il=parIndex(iLogLamb)
+    iexp=parIndex(iQbPowr)
+    associate(p=>parStruct%param_adjust, d=>parStruct%param_derive)
+      ! TOPMODEL runoff needs the moment even with a non-TOPMODEL baseflow law.
+      if (usesSoilIndex()) then
+        meanPower=d%POWLAMB
+        n=p%QB_POWR
+        if (.not.all(ieee_is_finite([meanPower,n,p%MAXWATR_2,parStruct%dPowLamb_dLogLamb, &
+            parStruct%dPowLamb_dQbPowr])).or.meanPower<=0._wp.or.n<1._wp.or.p%MAXWATR_2<=0._wp) then
+          ierr=20
+          message='soilReferenceDeriv/invalid TOPMODEL coefficients'
+          parIndex=0
+          dCap=0._wp
+          return
+        endif
+        dPow(il)=parStruct%dPowLamb_dLogLamb
+        dPow(iexp)=parStruct%dPowLamb_dQbPowr
       endif
-      ! Differentiate the product directly so that BASERTE may be zero.
-      dQbsat_dPar(parIndex(iBaseRte))  = ((ws/1000._wp)/n)/(powLamb**n)
-      dQbsat_dPar(parIndex(iMaxWatr2)) = q0/ws
-      dQbsat_dPar(parIndex(iLogLamb))  = -q0*n*parStruct%dPowLamb_dLogLamb/powLamb
-      dQbsat_dPar(parIndex(iQbPowr))   = -q0*(1._wp/n + log(powLamb) + n*parStruct%dPowLamb_dQbPowr/powLamb)
-    end associate
 
-  end subroutine soilParDerivFull
+      ! Differentiate QBSATURATN directly, including at zero depletion rates.
+      select case(SMODL%iARCH2)
+        case(iopt_tens2pll_2)
+          ia=parIndex(iQbRate2A)
+          ib=parIndex(iQbRate2B)
+          ! Factor out total free capacity before differentiating the split.
+          ! Subtracting the rates first avoids cancellation of separately
+          ! rounded products and gives exact zero for equal depletion rates.
+          dQ0=(p%FPRIMQB*p%QBRATE_2A+(1._wp-p%FPRIMQB)*p%QBRATE_2B)*dCap(:,iMaxFree2)
+          dQ0(parIndex(iFprimQb))=(p%QBRATE_2A-p%QBRATE_2B)*d%MAXFREE_2
+          dQ0(ia)=d%MAXFREE_2A
+          dQ0(ib)=d%MAXFREE_2B
+        case(iopt_unlimfrc_2)
+          dQ0(parIndex(iQbPrms))=p%MAXWATR_2
+          dQ0(iw)=p%QB_PRMS
+        case(iopt_fixedsiz_2)
+          dQ0(parIndex(iBaseRte))=1._wp
+        case(iopt_unlimpow_2)
+          if (SMODL%iQBSAT==iopt_direct_qbs) then
+            dQ0(parIndex(iBaseRte))=1._wp
+          else
+            ! The exponent enters directly and through the Weibull moment.
+            dQ0(parIndex(iBaseRte))=((p%MAXWATR_2/1000._wp)/n)/(meanPower**n)
+            dQ0(iw)=d%QBSAT/p%MAXWATR_2
+            dQ0(il)=-d%QBSAT*n*dPow(il)/meanPower
+            dQ0(iexp)=-d%QBSAT*(1._wp/n+log(meanPower)+n*dPow(iexp)/meanPower)
+          endif
+      end select
+    end associate
+  end subroutine soilReferenceDeriv
 
 end module PAR_DERIVE_module

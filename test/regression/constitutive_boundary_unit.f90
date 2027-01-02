@@ -773,6 +773,14 @@ contains
     listParam(1)%parname='TISHAPE'
     SMODL%iQSURF=iopt_tmdl_param
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
+    ! VIC with direct baseflow did not prepare the Weibull moment.
+    call require(ierr/=0.and.all(parIndex==0),'unprepared TOPMODEL moment')
+    x(9)=5._wp
+    call put_parset(x,listParam,work%par,ierr,message)
+    call require(ierr==0,message)
+    call par_derive(work%par,'differentiable',ierr,message)
+    call require(ierr==0,message)
+    call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)
     call require(ierr==0.and.all(parIndex(:10)==[8,3,4,0,10,7,5,2,0,9]),'Weibull map ignores TISHAPE')
     listParam(1)%parname='RFERR_MLT'
     call soilParDeriv(work%par,listParam,parIndex,dMaxTens1_dPar,dQbsat_dPar,ierr,message)

@@ -2,7 +2,7 @@ module soil_partials_module
   use nrtype, only: wp, i4b
   use work_types, only: fuse_work
   use multiparam_types, only: par_id
-  use par_derive_module, only: soilParDeriv, nParSoil, nSoilCap
+  use par_derive_module, only: soilReferenceDeriv, nParSoil, nSoilCap
   use model_defn, only: SMODL, nState, cState
   use model_defnames, only: classifySoil, soilActive
   implicit none
@@ -15,7 +15,7 @@ module soil_partials_module
   type soilParPartials
     integer(i4b) :: parIndex(nParSoil)=0
     integer(i4b) :: runoffOption=0, referenceOption=0
-    real(wp), allocatable :: dCap_dPar(:,:), dQbsat_dPar(:)
+    real(wp), allocatable :: dCap_dPar(:,:), dPowLamb_dPar(:), dQbsat_dPar(:)
     real(wp), allocatable :: dG_dPar(:,:), dRunoff_dPar(:)
   end type
 
@@ -51,8 +51,9 @@ contains
     message='prepareSoilPartials/expected one df_dPar record per parameter'
     if(.not.allocated(work%adj%df_dPar)) return
     if(size(work%adj%df_dPar)/=np) return
-    allocate(par%dCap_dPar(np,nSoilCap),par%dQbsat_dPar(np))
-    call soilParDeriv(work%par,listParam,par%parIndex,par%dCap_dPar,par%dQbsat_dPar,ierr,message)
+    allocate(par%dCap_dPar(np,nSoilCap),par%dPowLamb_dPar(np),par%dQbsat_dPar(np))
+    call soilReferenceDeriv(work%par,listParam,par%parIndex,par%dCap_dPar, &
+                            par%dPowLamb_dPar,par%dQbsat_dPar,ierr,message)
     if(ierr/=0) return
     par%runoffOption=SMODL%iQSURF
     par%referenceOption=SMODL%iQBSAT
